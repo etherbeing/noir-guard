@@ -1,0 +1,23 @@
+{
+  "name": "Noir Guard",
+  "short_name": "Noir Guard",
+  "description": "Offline-first secure credentials vault with an explorer-style workspace.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "icons": [
+    {
+      "src": "/icons/noir-guard-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/noir-guard-maskable.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ]
+}

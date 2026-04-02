@@ -1,0 +1,40 @@
+{
+  "manifest_version": 3,
+  "name": "Noir Guard Autofill",
+  "version": "1.0.0",
+  "description": "Secure autofill extension for Noir Guard password manager",
+  "permissions": [
+    "activeTab",
+    "storage",
+    "scripting"
+  ],
+  "host_permissions": [
+    "https://*/*",
+    "http://localhost/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": ["https://*/*", "http://localhost/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle",
+      "exclude_matches": ["*://localhost:5173/*", "*://127.0.0.1:5173/*"]
+    },
+    {
+      "matches": ["*://localhost:5173/*", "*://127.0.0.1:5173/*"],
+      "js": ["noir-guard-bridge.js"],
+      "run_at": "document_start"
+    }
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Noir Guard Autofill"
+  },
+  "icons": {
+    "16": "icon16.png",
+    "48": "icon48.png",
+    "128": "icon128.png"
+  }
+}
