@@ -6,6 +6,8 @@ type ImportModalProps = {
   visible: boolean;
   importPayload: string;
   onPayloadChange: (value: string) => void;
+  fileInputRef?: React.Ref<HTMLInputElement>;
+  onPickFile: () => void;
   onFileImport: (event: React.ChangeEvent<HTMLInputElement>) => void;
   onClose: () => void;
   onImport: () => void;
@@ -15,6 +17,8 @@ const ImportModal: React.FC<ImportModalProps> = ({
   visible,
   importPayload,
   onPayloadChange,
+  fileInputRef,
+  onPickFile,
   onFileImport,
   onClose,
   onImport
@@ -31,15 +35,17 @@ const ImportModal: React.FC<ImportModalProps> = ({
           <div className="space-y-3">
             <h4 className="text-lg font-semibold">Upload .noir File</h4>
             <div className="space-y-2">
-              <label className="block">
-                <span className="sr-only">Choose .noir file</span>
-                <input
-                  type="file"
-                  accept=".noir"
-                  onChange={onFileImport}
-                  className="block w-full text-sm text-muted-foreground file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-sm file:font-semibold file:bg-primary file:text-primary-foreground hover:file:bg-primary/90"
-                />
-              </label>
+              <Button type="button" variant="outline" onClick={onPickFile}>
+                Choose .noir file
+              </Button>
+              <input
+                ref={fileInputRef}
+                data-testid="credential-import-file-input"
+                type="file"
+                accept=".noir"
+                onChange={onFileImport}
+                className="sr-only"
+              />
               <p className="text-sm text-muted-foreground">Or paste the encrypted content directly:</p>
             </div>
           </div>

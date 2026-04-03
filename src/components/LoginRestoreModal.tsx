@@ -34,6 +34,8 @@ type LoginRestoreModalProps = {
   }>;
   availableOutputKeySizes: number[];
   onClose: () => void;
+  fileInputRef?: React.Ref<HTMLInputElement>;
+  onPickFiles: () => void;
   onFileImport: (event: React.ChangeEvent<HTMLInputElement>) => void;
   onSourcePassphraseChange: (sourceId: string, value: string) => void;
   onSourceAlgorithmChange: (sourceId: string, value: string) => void;
@@ -63,6 +65,8 @@ const LoginRestoreModal: React.FC<LoginRestoreModalProps> = ({
   outputAlgorithmOptions,
   availableOutputKeySizes,
   onClose,
+  fileInputRef,
+  onPickFiles,
   onFileImport,
   onSourcePassphraseChange,
   onSourceAlgorithmChange,
@@ -108,10 +112,18 @@ const LoginRestoreModal: React.FC<LoginRestoreModalProps> = ({
 
         <div className="snapshot-modal">
           <div className="snapshot-actions">
-            <label className="snapshot-upload">
-              <span>Upload vault backup files</span>
-              <input type="file" accept=".noirvault,.noir,.json,.txt" multiple onChange={onFileImport} />
-            </label>
+            <Button type="button" variant="outline" onClick={onPickFiles}>
+              Upload vault backup files
+            </Button>
+            <input
+              ref={fileInputRef}
+              data-testid="login-restore-file-input"
+              type="file"
+              accept=".noirvault,.noir,.json,.txt"
+              multiple
+              onChange={onFileImport}
+              className="sr-only"
+            />
           </div>
 
           {sources.length ? (

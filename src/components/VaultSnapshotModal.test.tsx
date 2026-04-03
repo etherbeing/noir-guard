@@ -22,6 +22,7 @@ describe('VaultSnapshotModal', () => {
   it('renders and triggers export/import controls', () => {
     const onPayloadChange = vi.fn()
     const onModeChange = vi.fn()
+    const onPickFile = vi.fn()
     const onFileImport = vi.fn()
     const onClose = vi.fn()
     const onExport = vi.fn()
@@ -35,6 +36,7 @@ describe('VaultSnapshotModal', () => {
         importMode="replace"
         onPayloadChange={onPayloadChange}
         onModeChange={onModeChange}
+        onPickFile={onPickFile}
         onFileImport={onFileImport}
         onClose={onClose}
         onExport={onExport}
@@ -56,11 +58,12 @@ describe('VaultSnapshotModal', () => {
       target: { value: 'next-payload' }
     })
     expect(onPayloadChange).toHaveBeenCalledWith('next-payload')
-    const fileInput = screen.getByLabelText(/import snapshot file/i).closest('label')?.querySelector('input')
-    expect(fileInput).toBeTruthy()
-    fireEvent.change(fileInput!, { target: { files: [new File(['data'], 'backup.noirvault', { type: 'text/plain' })] } })
+    fireEvent.click(screen.getByRole('button', { name: /import snapshot file/i }))
+    expect(onPickFile).toHaveBeenCalled()
+    const fileInput = screen.getByTestId('vault-snapshot-file-input')
+    fireEvent.change(fileInput, { target: { files: [new File(['data'], 'backup.noirvault', { type: 'text/plain' })] } })
     expect(onFileImport).toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: /import snapshot/i }))
+    fireEvent.click(screen.getByRole('button', { name: /^import snapshot$/i }))
     expect(onImport).toHaveBeenCalled()
     fireEvent.click(screen.getAllByRole('button', { name: /close/i })[0])
     expect(onClose).toHaveBeenCalled()
@@ -75,6 +78,7 @@ describe('VaultSnapshotModal', () => {
         importMode="replace"
         onPayloadChange={vi.fn()}
         onModeChange={vi.fn()}
+        onPickFile={vi.fn()}
         onFileImport={vi.fn()}
         onClose={vi.fn()}
         onExport={vi.fn()}
@@ -82,6 +86,6 @@ describe('VaultSnapshotModal', () => {
       />
     )
 
-    expect(screen.getByRole('button', { name: /import snapshot/i })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /^import snapshot$/i })).toBeDisabled()
   })
 })

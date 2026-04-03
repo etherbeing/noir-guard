@@ -5,3 +5,9 @@ dist
 *.log
 coverage
 coverage_output.txt
+src-tauri/target
+android/.gradle
+android/.idea
+android/app/build
+android/build
+android/local.properties

@@ -4,6 +4,12 @@ Offline-first password manager with an explorer-style interface, browser-side en
 
 Noir Guard is designed to feel closer to a polished desktop file explorer than a traditional web form. It runs entirely in the browser, keeps vault data local, supports encrypted backup and restore flows, and aims to stay transparent about how data is protected.
 
+The project is also now scaffolded for native-style packaging:
+
+- Desktop shell via Tauri
+- Android shell via Capacitor
+- PWA install flow for browser-native standalone usage
+
 ## Preview
 
 | Main explorer | Password generator |
@@ -107,6 +113,26 @@ pnpm security-test
 ```
 
 If you prefer `npm`, the package scripts are standard Vite scripts and will also work with `npm run ...`.
+
+## Native shells
+
+For the closest native-feeling wrappers without rebuilding the app from scratch:
+
+- Desktop uses Tauri instead of Electron
+- Android uses Capacitor
+
+Why:
+
+- Tauri is generally lighter and closer to the host platform than Electron for desktop
+- Capacitor gives the project a practical Android application wrapper while preserving the existing React app
+
+Native build notes and commands are documented in [NATIVE.md](NATIVE.md).
+
+The app is also runtime-aware now:
+
+- Browser install prompts are only shown in real browser/PWA contexts
+- Tauri and Capacitor builds are treated as already-installed shells
+- Native-capable environments can use system file pickers and save dialogs for vault snapshots and encrypted payload exchange
 
 ## PWA usage
 

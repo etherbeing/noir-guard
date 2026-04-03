@@ -7,6 +7,7 @@ describe('ImportModal', () => {
     visible: true,
     importPayload: 'mock-encrypted-data',
     onPayloadChange: vi.fn(),
+    onPickFile: vi.fn(),
     onFileImport: vi.fn(),
     onClose: vi.fn(),
     onImport: vi.fn()
@@ -38,9 +39,15 @@ describe('ImportModal', () => {
     expect(mockProps.onPayloadChange).toHaveBeenCalledWith('new-data')
   })
 
+  it('calls onPickFile when the chooser button is clicked', () => {
+    render(<ImportModal {...mockProps} />)
+    fireEvent.click(screen.getByRole('button', { name: /choose \.noir file/i }))
+    expect(mockProps.onPickFile).toHaveBeenCalled()
+  })
+
   it('calls onFileImport when file is selected', () => {
     render(<ImportModal {...mockProps} />)
-    const fileInput = screen.getByLabelText('Choose .noir file')
+    const fileInput = screen.getByTestId('credential-import-file-input')
     const file = new File(['content'], 'test.noir', { type: 'application/json' })
     fireEvent.change(fileInput, { target: { files: [file] } })
     expect(mockProps.onFileImport).toHaveBeenCalled()

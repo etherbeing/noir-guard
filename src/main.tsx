@@ -1,6 +1,7 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
+import { detectAppRuntime } from './lib/runtime';
 import './index.css';
 
 const printConsoleSecurityWarning = () => {
@@ -22,13 +23,15 @@ const printConsoleSecurityWarning = () => {
 
 printConsoleSecurityWarning();
 
+const runtime = detectAppRuntime();
+
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <App />
   </React.StrictMode>
 );
 
-if ('serviceWorker' in navigator) {
+if ('serviceWorker' in navigator && !runtime.isNativeShell) {
   navigator.serviceWorker.register('/service-worker.js', { scope: '/' })
     .then((registration) => console.log('Service worker registered:', registration))
     .catch((error) => console.warn('Service worker registration failed:', error));

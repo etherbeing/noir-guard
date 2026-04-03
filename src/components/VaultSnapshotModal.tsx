@@ -22,6 +22,8 @@ type VaultSnapshotModalProps = {
   onIncludeKeyParamsChange: (value: boolean) => void;
   onImportAlgorithmChange: (value: string) => void;
   onImportKeySizeChange: (value: number) => void;
+  fileInputRef?: React.Ref<HTMLInputElement>;
+  onPickFile: () => void;
   onFileImport: (event: React.ChangeEvent<HTMLInputElement>) => void;
   onClose: () => void;
   onExport: () => void;
@@ -44,6 +46,8 @@ const VaultSnapshotModal: React.FC<VaultSnapshotModalProps> = ({
   onIncludeKeyParamsChange,
   onImportAlgorithmChange,
   onImportKeySizeChange,
+  fileInputRef,
+  onPickFile,
   onFileImport,
   onClose,
   onExport,
@@ -64,10 +68,17 @@ const VaultSnapshotModal: React.FC<VaultSnapshotModalProps> = ({
             <Button className="glass-button" onClick={onExport}>
               Export encrypted snapshot
             </Button>
-            <label className="snapshot-upload">
-              <span>Import snapshot file</span>
-              <input type="file" accept=".noirvault,.json,.txt" onChange={onFileImport} />
-            </label>
+            <Button type="button" variant="outline" onClick={onPickFile}>
+              Import snapshot file
+            </Button>
+            <input
+              ref={fileInputRef}
+              data-testid="vault-snapshot-file-input"
+              type="file"
+              accept=".noirvault,.json,.txt"
+              onChange={onFileImport}
+              className="sr-only"
+            />
           </div>
 
           <label className="composer-checkbox">

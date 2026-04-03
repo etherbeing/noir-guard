@@ -52,7 +52,7 @@ describe('App', () => {
     render(<App />)
 
     expect(screen.getByRole('heading', { name: /create your encrypted vault/i })).toBeInTheDocument()
-    expect(screen.getByLabelText(/passphrase/i)).toBeInTheDocument()
+    expect(screen.getByPlaceholderText(/enter passphrase/i)).toBeInTheDocument()
     expect(screen.getByLabelText(/vault algorithm/i)).toBeInTheDocument()
     expect(screen.getByLabelText(/vault key size/i)).toBeInTheDocument()
     expect(screen.getByLabelText('Theme switcher')).toBeInTheDocument()
