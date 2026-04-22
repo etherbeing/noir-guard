@@ -60,6 +60,7 @@ while IFS='=' read -r key _; do
 done < <(env)
 
 export PATH="$(strip_path_entry "${PATH:-}")"
+export APPIMAGE_EXTRACT_AND_RUN=1
 
 if [[ -n "${XDG_DATA_DIRS:-}" ]]; then
   export XDG_DATA_DIRS="$(clean_xdg_data_dirs "$XDG_DATA_DIRS")"

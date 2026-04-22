@@ -10,6 +10,13 @@ The completed foundation work has been removed from this file so the roadmap sta
 
 ## Next 20 roadmap items
 
+-6. Make sure tauri theme looks similar to the web theme if not, lets consider moving to capacitor.
+-5. The password generator modal is transparent which is an undesirable state for either theme, make it adapt to the theme...
+-4. If the vault is locked from locking itself when blur or focus lost then show instead of the button Lock vault on the top header, something like Unblock, and viceversa..
+-3. The gradient colors are broken in the tauri desktop version, fix it by perhaps using other kind of colors in the desktop version.
+-2. The keybindings aren't working in the tauri desktop version
+-1. Make the data persist through updates without neither using network access nor writing to arbitrary path in the filesystem
+0. Fix the support for importing key pass files
 1. Add biometric or platform-auth assisted unlock where supported by WebAuthn or device credentials, while keeping an offline-first fallback.
 2. Add a secure idle timeout with configurable lock intervals separate from blur-triggered auto-lock.
 3. Add a first-run setup wizard that explains vault algorithms, backup strategy, and restore safety in plain language.

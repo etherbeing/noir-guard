@@ -9,6 +9,8 @@ type FilePickerOptions = {
 type PickedTextFile = {
   name: string;
   text: string;
+  arrayBuffer: ArrayBuffer;
+  type: string;
 };
 
 type SaveTextFileOptions = {
@@ -74,7 +76,9 @@ export const pickTextFiles = async (options: FilePickerOptions): Promise<PickedT
       const file = await handle.getFile();
       return {
         name: file.name || handle.name,
-        text: await file.text()
+        text: await file.text(),
+        arrayBuffer: await file.arrayBuffer(),
+        type: file.type
       };
     })
   );

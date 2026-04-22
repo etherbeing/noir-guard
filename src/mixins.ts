@@ -9,6 +9,7 @@ export const AUTH_GUARD_KEY = "noir-guard:auth-guard";
 export const ROOT_ID = "root";
 export const STALE_PASSWORD_DAYS = 120;
 export const AUTO_LOCK_ON_BLUR = true;
+export const AUTO_LOCK_DELAY_MS = 3 * 60 * 1000;
 export const INITIAL_AUTH_BACKOFF_MS = 1000;
 export const MAX_AUTH_BACKOFF_MS = 30000;
 
@@ -121,7 +122,7 @@ export const messages: Record<Language, Translations> = {
     unlock: "Unlock vault",
     createVault: "Create vault",
     lockVault: "Lock vault",
-    autoLocked: "Vault auto-locked because the page lost focus.",
+    autoLocked: "Vault auto-locked after 3 minutes without focus.",
     authBackoff: "Too many failed unlock attempts. Wait before trying again.",
     securityLine:
       "Offline-first vault, local crypto, clipboard auto-clear, and extension-safe autofill.",
@@ -162,7 +163,7 @@ export const messages: Record<Language, Translations> = {
     createVault: "Crear bóveda",
     lockVault: "Bloquear bóveda",
     autoLocked:
-      "La bóveda se bloqueó automáticamente porque la página perdió el foco.",
+      "La bóveda se bloqueó automáticamente después de 3 minutos sin foco.",
     authBackoff:
       "Demasiados intentos fallidos de desbloqueo. Espera antes de volver a intentarlo.",
     securityLine:

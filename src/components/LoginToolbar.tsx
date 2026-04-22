@@ -29,7 +29,7 @@ export default function LoginToolbar({
   setShowExtensionInstall: React.Dispatch<React.SetStateAction<boolean>>;
 }) {
   return (
-    <div className="login-toolbar glow-card">
+    <div className="login-toolbar w-full glow-card">
       <div className="switch-group" aria-label="Theme switcher">
         <button
           type="button"

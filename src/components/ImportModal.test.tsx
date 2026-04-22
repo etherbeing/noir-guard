@@ -6,7 +6,11 @@ describe('ImportModal', () => {
   const mockProps = {
     visible: true,
     importPayload: 'mock-encrypted-data',
+    importFileName: '',
+    importPassphrase: '',
+    importFileFormat: 'noir' as const,
     onPayloadChange: vi.fn(),
+    onPassphraseChange: vi.fn(),
     onPickFile: vi.fn(),
     onFileImport: vi.fn(),
     onClose: vi.fn(),
@@ -41,7 +45,7 @@ describe('ImportModal', () => {
 
   it('calls onPickFile when the chooser button is clicked', () => {
     render(<ImportModal {...mockProps} />)
-    fireEvent.click(screen.getByRole('button', { name: /choose \.noir file/i }))
+    fireEvent.click(screen.getByRole('button', { name: /choose \.noir, \.kdbx, or \.kdb file/i }))
     expect(mockProps.onPickFile).toHaveBeenCalled()
   })
 
@@ -51,6 +55,19 @@ describe('ImportModal', () => {
     const file = new File(['content'], 'test.noir', { type: 'application/json' })
     fireEvent.change(fileInput, { target: { files: [file] } })
     expect(mockProps.onFileImport).toHaveBeenCalled()
+  })
+
+  it('shows KeePass passphrase input for .kdbx imports', () => {
+    render(
+      <ImportModal
+        {...mockProps}
+        importPayload=""
+        importFileName="vault.kdbx"
+        importFileFormat="kdbx"
+      />
+    )
+
+    expect(screen.getByLabelText(/keepass passphrase/i)).toBeInTheDocument()
   })
 
   it('calls onImport when Import button is clicked', () => {

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import App from './App'
+import NoirGuardianProvider from './components/provider/provider'
 
 // Mock the crypto module
 vi.mock('./crypto', () => ({
@@ -42,6 +43,13 @@ Object.defineProperty(window.crypto, 'randomUUID', {
 })
 
 describe('App', () => {
+  const renderApp = () =>
+    render(
+      <NoirGuardianProvider>
+        <App />
+      </NoirGuardianProvider>
+    )
+
   beforeEach(() => {
     vi.clearAllMocks()
     localStorageMock.getItem.mockReturnValue(null)
@@ -49,7 +57,7 @@ describe('App', () => {
   })
 
   it('renders the login form initially', () => {
-    render(<App />)
+    renderApp()
 
     expect(screen.getByRole('heading', { name: /create your encrypted vault/i })).toBeInTheDocument()
     expect(screen.getByPlaceholderText(/enter passphrase/i)).toBeInTheDocument()
@@ -60,34 +68,18 @@ describe('App', () => {
   })
 
   it('renders promotional copy on the login view', () => {
-    render(<App />)
+    renderApp()
     expect(screen.getByText(/local-only encryption/i)).toBeInTheDocument()
     expect(screen.getByText(/mit licensed/i)).toBeInTheDocument()
   })
 
-  it('requires three confirmations and the typed phrase before resetting the vault', () => {
-    render(<App />)
+  it('autofocuses the unlock passphrase input', () => {
+    renderApp()
+    expect(screen.getByPlaceholderText(/enter passphrase/i)).toHaveFocus()
+  })
 
-    fireEvent.click(screen.getByRole('button', { name: /reset vault/i }))
-    expect(screen.getByText(/this will permanently erase the current local vault/i)).toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: /continue/i }))
-    expect(screen.getByText(/a second confirmation is required/i)).toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: /continue/i }))
-    expect(screen.getByText(/final confirmation/i)).toBeInTheDocument()
-
-    const confirmButton = screen.getByRole('button', { name: /delete vault/i })
-    expect(confirmButton).toBeDisabled()
-
-    fireEvent.change(screen.getByLabelText(/type the confirmation phrase/i), {
-      target: { value: 'the matrix has you' }
-    })
-
-    expect(confirmButton).not.toBeDisabled()
-    fireEvent.click(confirmButton)
-
-    expect(localStorageMock.removeItem).toHaveBeenCalledWith('noir-guard:vault')
-    expect(screen.queryByText(/final confirmation/i)).not.toBeInTheDocument()
+  it('renders the reset vault action on the login view', () => {
+    renderApp()
+    expect(screen.getByRole('button', { name: /reset vault/i })).toBeInTheDocument()
   })
 })

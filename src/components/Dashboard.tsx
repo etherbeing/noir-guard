@@ -1,0 +1,3441 @@
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogDescription,
+} from "@radix-ui/react-dialog";
+import {
+  Shield,
+  Lock,
+  Download,
+  ExternalLink,
+  Cloud,
+  TriangleAlert,
+  LaptopMinimal,
+  SunMedium,
+  MoonStar,
+  Languages,
+  ChevronRight,
+} from "lucide-react";
+import React, {
+  FormEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  AsymmetricVaultSession,
+  decryptSharedCredentials,
+  decryptVault,
+  encryptCredentialsForSharing,
+  importPublicKey,
+  isAsymmetricVaultPayload,
+  persistAsymmetricVault,
+  SupportedAsymmetricVaultAlgorithm,
+} from "../crypto";
+import {
+  CREDENTIAL_KIND_OPTIONS,
+  getDefaultCredentialConfig,
+  suggestIconFromUrl,
+  CREATION_ALGORITHM_OPTIONS,
+  AUTO_LOCK_ON_BLUR,
+  AUTO_LOCK_DELAY_MS,
+  BeforeInstallPromptEvent,
+  buildUsageExample,
+  ContextMenuState,
+  CredentialRenameDialogState,
+  DEFAULT_ICON_CHOICES,
+  detectLanguage,
+  emptyVault,
+  FolderDialogState,
+  getHostname,
+  getKindMeta,
+  getSystemTheme,
+  HistoryDialogState,
+  isCredentialStale,
+  Language,
+  LANGUAGE_KEY,
+  makeHistoryEntry,
+  makeId,
+  messages,
+  normalizeVault,
+  PasswordGeneratorTarget,
+  PropertiesDialogState,
+  RestoreOverwriteDialogState,
+  RestoreSourceState,
+  ROOT_ID,
+  SortField,
+  SortOrder,
+  STORAGE_KEY,
+  THEME_KEY,
+  ThemeMode,
+  VaultResetDialogState,
+  ViewMode,
+} from "../mixins";
+import {
+  CredentialConnectionConfig,
+  CredentialKind,
+  Folder,
+  SyncConflict,
+  Vault,
+  VaultCredential,
+} from "../models";
+import CredentialPanel from "./CredentialPanel";
+import FolderTree from "./FolderTree";
+import ImportModal from "./ImportModal";
+import PasswordGeneratorModal from "./PasswordGeneratorModal";
+import RotationWizardModal from "./RotationWizardModal";
+import ShareModal from "./ShareModal";
+import { Button } from "./ui/button";
+import { DialogHeader, DialogFooter } from "./ui/dialog";
+import { Input } from "./ui/input";
+import VaultSnapshotModal from "./VaultSnapshotModal";
+import {
+  pickTextFiles,
+  saveTextFile,
+  downloadTextFile,
+} from "../lib/file-system";
+import { importKdbxCredentials } from "../lib/keepass";
+import { detectAppRuntime } from "../lib/runtime";
+import {
+  PasswordOptions,
+  PasswordStrength,
+  findDuplicatePasswords,
+  generatePassword,
+  evaluatePassword,
+} from "../password";
+import useNoirContext from "./provider/hooks";
+
+export default function DashboardPage() {
+  const { unlockStoredVaultPayload, setHasStoredVault } = useNoirContext();
+  const runtime = useMemo(() => detectAppRuntime(), []);
+  const [passphrase, setPassphrase] = useState("");
+  const [vaultSession, setVaultSession] =
+    useState<AsymmetricVaultSession | null>(null);
+  const [vault, setVault] = useState<Vault>(emptyVault);
+
+  const [authenticated, setAuthenticated] = useState(false);
+  const [selectedFolderId, setSelectedFolderId] = useState(ROOT_ID);
+  const [error, setError] = useState<string | null>(null);
+  const [copyHint, setCopyHint] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [sortField, setSortField] = useState<SortField>("name");
+  const [sortOrder, setSortOrder] = useState<SortOrder>("asc");
+  const [viewMode, setViewMode] = useState<ViewMode>("grid");
+  const [showPasswordGenerator, setShowPasswordGenerator] = useState(false);
+  const [generatorOptions, setGeneratorOptions] = useState<PasswordOptions>({
+    length: 16,
+    includeUppercase: true,
+    includeLowercase: true,
+    includeNumbers: true,
+    includeSymbols: true,
+    excludeSimilar: false,
+    excludeAmbiguous: false,
+  });
+  const [generatedPassword, setGeneratedPassword] = useState("");
+  const [passwordStrength, setPasswordStrength] =
+    useState<PasswordStrength | null>(null);
+  const [vaultAlgorithm, setVaultAlgorithm] = useState<
+    SupportedAsymmetricVaultAlgorithm | "dsa"
+  >("rsa-oaep");
+  const [vaultKeySize, setVaultKeySize] = useState(3072);
+  const [showSharingModal, setShowSharingModal] = useState(false);
+  const [selectedCredentialsForSharing, setSelectedCredentialsForSharing] =
+    useState<string[]>([]);
+  const [recipientPublicKey, setRecipientPublicKey] = useState("");
+  const [showImportModal, setShowImportModal] = useState(false);
+  const [importPayload, setImportPayload] = useState("");
+  const [importFileName, setImportFileName] = useState("");
+  const [importFileData, setImportFileData] = useState<ArrayBuffer | null>(null);
+  const [importPassphrase, setImportPassphrase] = useState("");
+  const [importFileFormat, setImportFileFormat] = useState<
+    "noir" | "kdbx" | "kdb" | null
+  >(null);
+  const [showRotationWizard, setShowRotationWizard] = useState(false);
+  const [rotationCredentialId, setRotationCredentialId] = useState("");
+  const [rotationPassword, setRotationPassword] = useState("");
+  const [showVaultSnapshotModal, setShowVaultSnapshotModal] = useState(false);
+  const [vaultSnapshotPayload, setVaultSnapshotPayload] = useState("");
+  const [vaultSnapshotMode, setVaultSnapshotMode] = useState<
+    "replace" | "merge"
+  >("replace");
+  const [vaultSnapshotIncludeKeyParams, setVaultSnapshotIncludeKeyParams] =
+    useState(true);
+  const [vaultSnapshotImportAlgorithm, setVaultSnapshotImportAlgorithm] =
+    useState<SupportedAsymmetricVaultAlgorithm | "dsa">("rsa-oaep");
+  const [vaultSnapshotImportKeySize, setVaultSnapshotImportKeySize] =
+    useState(3072);
+  const [rsaKeypair, setRsaKeypair] = useState<{
+    publicKey: CryptoKey;
+    privateKey: CryptoKey;
+  } | null>(null);
+  const [publicKeyString, setPublicKeyString] = useState("");
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [themeMode, setThemeMode] = useState<ThemeMode>(
+    () => (localStorage.getItem(THEME_KEY) as ThemeMode) || "system",
+  );
+  const [resolvedTheme, setResolvedTheme] = useState<"light" | "dark">(
+    getSystemTheme,
+  );
+  const [language, setLanguage] = useState<Language>(
+    () => (localStorage.getItem(LANGUAGE_KEY) as Language) || detectLanguage(),
+  );
+  const [folderDialog, setFolderDialog] = useState<FolderDialogState>({
+    open: false,
+    mode: "create",
+    value: "",
+  });
+  const [historyDialog, setHistoryDialog] = useState<HistoryDialogState>({
+    open: false,
+  });
+  const [propertiesDialog, setPropertiesDialog] =
+    useState<PropertiesDialogState>({ open: false });
+  const [credentialRenameDialog, setCredentialRenameDialog] =
+    useState<CredentialRenameDialogState>({ open: false, value: "" });
+  const [vaultResetDialog, setVaultResetDialog] =
+    useState<VaultResetDialogState>({ open: false, step: 1, phrase: "" });
+  const [edgeBounce, setEdgeBounce] = useState<"top" | "bottom" | null>(null);
+  const [selectedFolderCardIds, setSelectedFolderCardIds] = useState<string[]>(
+    [],
+  );
+  const [selectedCredentialIds, setSelectedCredentialIds] = useState<string[]>(
+    [],
+  );
+  const [highlightedCredentialId, setHighlightedCredentialId] = useState<
+    string | null
+  >(null);
+  const [showSyncCenter, setShowSyncCenter] = useState(false);
+  const [showConflictCenter, setShowConflictCenter] = useState(false);
+  const [composerPassword, setComposerPassword] = useState("");
+  const [composerCredentialKind, setComposerCredentialKind] =
+    useState<CredentialKind>("generic");
+  const [composerConnectionConfig, setComposerConnectionConfig] =
+    useState<CredentialConnectionConfig>(getDefaultCredentialConfig("generic"));
+  const [passwordGeneratorTarget, setPasswordGeneratorTarget] =
+    useState<PasswordGeneratorTarget>("clipboard");
+  const [installPromptEvent, setInstallPromptEvent] =
+    useState<BeforeInstallPromptEvent | null>(null);
+  const [isAppInstalled, setIsAppInstalled] = useState(false);
+  const [showExtensionInstall, setShowExtensionInstall] = useState(false);
+  const [showPropertiesPassword, setShowPropertiesPassword] = useState(false);
+  const [showLoginRestoreModal, setShowLoginRestoreModal] = useState(false);
+  const [restoreSources, setRestoreSources] = useState<RestoreSourceState[]>(
+    [],
+  );
+  const [restoreMergeWithCurrentVault, setRestoreMergeWithCurrentVault] =
+    useState(true);
+  const [restoreMergeStrategy, setRestoreMergeStrategy] = useState<
+    "manual" | "keep-current" | "use-incoming"
+  >("manual");
+  const [restoreCurrentVaultPassphrase, setRestoreCurrentVaultPassphrase] =
+    useState("");
+  const [restoreKeepSourceProtection, setRestoreKeepSourceProtection] =
+    useState(false);
+  const [restoreOutputPassphrase, setRestoreOutputPassphrase] = useState("");
+  const [restoreOutputAlgorithm, setRestoreOutputAlgorithm] = useState<
+    SupportedAsymmetricVaultAlgorithm | "dsa"
+  >("rsa-oaep");
+  const [restoreOutputKeySize, setRestoreOutputKeySize] = useState(3072);
+  const [restoreOverwriteDialog, setRestoreOverwriteDialog] =
+    useState<RestoreOverwriteDialogState>({ open: false, step: 1, phrase: "" });
+
+  const composerRef = useRef<HTMLDivElement | null>(null);
+  const scrollTimerRef = useRef<number | null>(null);
+  const importFileInputRef = useRef<HTMLInputElement | null>(null);
+  const vaultSnapshotFileInputRef = useRef<HTMLInputElement | null>(null);
+  const loginRestoreFileInputRef = useRef<HTMLInputElement | null>(null);
+  const autoLockTimerRef = useRef<number | null>(null);
+
+  const t = messages[language];
+  const selectedAlgorithmOption =
+    CREATION_ALGORITHM_OPTIONS.find(
+      (option) => option.value === vaultAlgorithm,
+    ) ?? CREATION_ALGORITHM_OPTIONS[0];
+  const availableVaultKeySizes = selectedAlgorithmOption.sizes;
+  const selectedSnapshotImportAlgorithmOption =
+    CREATION_ALGORITHM_OPTIONS.find(
+      (option) => option.value === vaultSnapshotImportAlgorithm,
+    ) ?? CREATION_ALGORITHM_OPTIONS[0];
+  const availableSnapshotImportKeySizes =
+    selectedSnapshotImportAlgorithmOption.sizes;
+  const availableRestoreKeySizes = (
+    CREATION_ALGORITHM_OPTIONS.find(
+      (option) => option.value === restoreOutputAlgorithm,
+    ) ?? CREATION_ALGORITHM_OPTIONS[0]
+  ).sizes;
+
+  const touchCredential = useCallback((credentialId: string) => {
+    const now = new Date().toISOString();
+    setVault((current) => ({
+      ...current,
+      credentials: current.credentials.map((credential) =>
+        credential.id === credentialId
+          ? { ...credential, lastUsedAt: now, updatedAt: now }
+          : credential,
+      ),
+    }));
+  }, []);
+
+  const credentialCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    vault.credentials.forEach((credential) => {
+      counts[credential.folderId] = (counts[credential.folderId] ?? 0) + 1;
+    });
+    return counts;
+  }, [vault.credentials]);
+
+  const currentFolder = useMemo(
+    () =>
+      vault.folders.find((folder) => folder.id === selectedFolderId) ??
+      vault.folders[0],
+    [selectedFolderId, vault.folders],
+  );
+
+  const childFolders = useMemo(
+    () =>
+      vault.folders.filter((folder) => folder.parentId === selectedFolderId),
+    [selectedFolderId, vault.folders],
+  );
+
+  const credentialsInFolder = useMemo(
+    () =>
+      vault.credentials.filter(
+        (credential) => credential.folderId === selectedFolderId,
+      ),
+    [selectedFolderId, vault.credentials],
+  );
+
+  const getFolderPath = useCallback(
+    (folderId: string) => {
+      const path: Folder[] = [];
+      let currentId: string | null = folderId;
+      while (currentId) {
+        const folder = vault.folders.find((item) => item.id === currentId);
+        if (!folder) break;
+        path.unshift(folder);
+        currentId = folder.parentId;
+      }
+      return path;
+    },
+    [vault.folders],
+  );
+
+  const visibleFolders = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    const folders = query
+      ? childFolders.filter((folder) =>
+          folder.name.toLowerCase().includes(query),
+        )
+      : childFolders;
+    return [...folders].sort((left, right) =>
+      left.name.localeCompare(right.name),
+    );
+  }, [childFolders, searchQuery]);
+
+  const visibleCredentials = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    const filtered = query
+      ? credentialsInFolder.filter((credential) =>
+          [credential.name, credential.username, credential.url ?? ""]
+            .join(" ")
+            .toLowerCase()
+            .includes(query),
+        )
+      : credentialsInFolder;
+
+    return [...filtered].sort((left, right) => {
+      const multiplier = sortOrder === "asc" ? 1 : -1;
+      const leftValue =
+        sortField === "name"
+          ? left.name.toLowerCase()
+          : new Date(
+              sortField === "created" ? left.createdAt : left.updatedAt,
+            ).getTime();
+      const rightValue =
+        sortField === "name"
+          ? right.name.toLowerCase()
+          : new Date(
+              sortField === "created" ? right.createdAt : right.updatedAt,
+            ).getTime();
+      if (leftValue < rightValue) return -1 * multiplier;
+      if (leftValue > rightValue) return 1 * multiplier;
+      return 0;
+    });
+  }, [credentialsInFolder, searchQuery, sortField, sortOrder]);
+
+  const identityStats = useMemo(() => {
+    const stats: Record<string, { type: "email" | "username"; count: number }> =
+      {};
+    credentialsInFolder.forEach((credential) => {
+      const keyName = credential.username;
+      if (!stats[keyName]) {
+        stats[keyName] = {
+          type: keyName.includes("@") ? "email" : "username",
+          count: 0,
+        };
+      }
+      stats[keyName].count += 1;
+    });
+
+    return Object.entries(stats)
+      .map(([identity, value]) => ({ identity, ...value }))
+      .sort((left, right) => right.count - left.count);
+  }, [credentialsInFolder]);
+
+  const duplicatePasswords = useMemo(
+    () => findDuplicatePasswords(credentialsInFolder),
+    [credentialsInFolder],
+  );
+  const favoriteFolders = useMemo(
+    () =>
+      vault.folders.filter(
+        (folder) => folder.favorite && folder.id !== ROOT_ID,
+      ),
+    [vault.folders],
+  );
+  const favoriteCredentials = useMemo(
+    () => vault.credentials.filter((credential) => credential.favorite),
+    [vault.credentials],
+  );
+  const favoritesCount = useMemo(
+    () =>
+      vault.folders.filter((folder) => folder.favorite).length +
+      vault.credentials.filter((credential) => credential.favorite).length,
+    [vault.credentials, vault.folders],
+  );
+  const staleCount = useMemo(
+    () =>
+      vault.credentials.filter((credential) => isCredentialStale(credential))
+        .length,
+    [vault.credentials],
+  );
+  const rotationCandidates = useMemo(
+    () =>
+      vault.credentials.filter(
+        (credential) => credential.url || credential.name,
+      ),
+    [vault.credentials],
+  );
+  const activeHistoryCredential = useMemo(
+    () =>
+      vault.credentials.find(
+        (credential) => credential.id === historyDialog.credentialId,
+      ) ?? null,
+    [historyDialog.credentialId, vault.credentials],
+  );
+  const activePropertiesFolder = useMemo(
+    () =>
+      propertiesDialog.open && propertiesDialog.type === "folder"
+        ? (vault.folders.find(
+            (folder) => folder.id === propertiesDialog.folderId,
+          ) ?? null)
+        : null,
+    [propertiesDialog, vault.folders],
+  );
+  const activePropertiesCredential = useMemo(
+    () =>
+      propertiesDialog.open && propertiesDialog.type === "credential"
+        ? (vault.credentials.find(
+            (credential) => credential.id === propertiesDialog.credentialId,
+          ) ?? null)
+        : null,
+    [propertiesDialog, vault.credentials],
+  );
+  const activeRenameCredential = useMemo(
+    () =>
+      vault.credentials.find(
+        (credential) => credential.id === credentialRenameDialog.credentialId,
+      ) ?? null,
+    [credentialRenameDialog.credentialId, vault.credentials],
+  );
+  const selectedHistoryVersion = useMemo(
+    () =>
+      activeHistoryCredential?.history?.find(
+        (entry) => entry.id === historyDialog.versionId,
+      ) ??
+      activeHistoryCredential?.history?.[0] ??
+      null,
+    [activeHistoryCredential, historyDialog.versionId],
+  );
+  const syncConflicts = useMemo(
+    () => vault.sync?.conflicts ?? [],
+    [vault.sync?.conflicts],
+  );
+  const composerKindMeta = useMemo(
+    () => getKindMeta(composerCredentialKind),
+    [composerCredentialKind],
+  );
+  const folderPropertyStats = useMemo(() => {
+    if (!activePropertiesFolder) return null;
+    return {
+      childFolderCount: vault.folders.filter(
+        (folder) => folder.parentId === activePropertiesFolder.id,
+      ).length,
+      credentialCount: vault.credentials.filter(
+        (credential) => credential.folderId === activePropertiesFolder.id,
+      ).length,
+    };
+  }, [activePropertiesFolder, vault.credentials, vault.folders]);
+  const iconChoices = useMemo(
+    () =>
+      Array.from(
+        new Set([
+          ...DEFAULT_ICON_CHOICES,
+          ...vault.credentials.map((credential) =>
+            suggestIconFromUrl(credential.url),
+          ),
+        ]),
+      ),
+    [vault.credentials],
+  );
+  const activePropertiesKindMeta = useMemo(
+    () => getKindMeta(activePropertiesCredential?.kind ?? "generic"),
+    [activePropertiesCredential?.kind],
+  );
+  const activeUsageExample = useMemo(
+    () =>
+      activePropertiesCredential
+        ? buildUsageExample(activePropertiesCredential)
+        : "",
+    [activePropertiesCredential],
+  );
+  const activeRotationCredential = useMemo(
+    () =>
+      rotationCandidates.find(
+        (credential) => credential.id === rotationCredentialId,
+      ) ??
+      rotationCandidates[0] ??
+      null,
+    [rotationCandidates, rotationCredentialId],
+  );
+  const rotationSteps = useMemo(() => {
+    if (!activeRotationCredential) return [];
+    const hostname = getHostname(activeRotationCredential.url);
+    let pathHint = "the account security or password settings page";
+    if (activeRotationCredential.url) {
+      try {
+        const parsed = new URL(activeRotationCredential.url);
+        pathHint =
+          parsed.pathname && parsed.pathname !== "/"
+            ? `${hostname}${parsed.pathname}`
+            : hostname;
+      } catch {
+        pathHint = hostname;
+      }
+    }
+
+    return [
+      `Open ${hostname} and sign in as ${activeRotationCredential.username}.`,
+      `Navigate to ${pathHint} and locate the password or security section.`,
+      "Generate a new strong password and update any recovery or MFA prompts while you are there.",
+      "Save the new password back into Noir Guard and verify the account works before closing the session.",
+    ];
+  }, [activeRotationCredential]);
+
+  useEffect(() => {
+    if (!rotationCredentialId && rotationCandidates[0]) {
+      setRotationCredentialId(rotationCandidates[0].id);
+    }
+  }, [rotationCandidates, rotationCredentialId]);
+
+  useEffect(() => {
+    if (!historyDialog.open) return;
+    if (activeHistoryCredential?.history?.[0] && !historyDialog.versionId) {
+      setHistoryDialog((current) => ({
+        ...current,
+        versionId: activeHistoryCredential.history?.[0]?.id,
+      }));
+    }
+  }, [activeHistoryCredential, historyDialog.open, historyDialog.versionId]);
+
+  useEffect(() => {
+    if (!vault.folders.some((folder) => folder.id === selectedFolderId)) {
+      setSelectedFolderId(ROOT_ID);
+    }
+  }, [selectedFolderId, vault.folders]);
+
+  useEffect(() => {
+    setComposerConnectionConfig((current) => ({
+      ...getDefaultCredentialConfig(composerCredentialKind),
+      ...current,
+      usageVariant: getDefaultCredentialConfig(composerCredentialKind)
+        .usageVariant,
+    }));
+  }, [composerCredentialKind]);
+
+  useEffect(() => {
+    setSelectedFolderCardIds([]);
+    setSelectedCredentialIds([]);
+  }, [selectedFolderId]);
+
+  useEffect(() => {
+    if (!highlightedCredentialId) return;
+    const timeoutId = window.setTimeout(
+      () => setHighlightedCredentialId(null),
+      2200,
+    );
+    return () => window.clearTimeout(timeoutId);
+  }, [highlightedCredentialId]);
+
+  useEffect(() => {
+    if (!propertiesDialog.open) {
+      setShowPropertiesPassword(false);
+    }
+  }, [propertiesDialog.open]);
+
+  useEffect(() => {
+    if (runtime.isNativeShell) {
+      setIsAppInstalled(true);
+      setInstallPromptEvent(null);
+      return;
+    }
+
+    const media = window.matchMedia?.("(display-mode: standalone)");
+    const updateInstalledState = () => {
+      setIsAppInstalled(
+        runtime.isStandalonePwa ||
+          Boolean(media?.matches) ||
+          window.matchMedia?.("(display-mode: fullscreen)").matches === true,
+      );
+    };
+    const handleBeforeInstall = (event: Event) => {
+      event.preventDefault();
+      setInstallPromptEvent(event as BeforeInstallPromptEvent);
+    };
+    updateInstalledState();
+    window.addEventListener("beforeinstallprompt", handleBeforeInstall);
+    window.addEventListener("appinstalled", updateInstalledState);
+    media?.addEventListener?.("change", updateInstalledState);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", handleBeforeInstall);
+      window.removeEventListener("appinstalled", updateInstalledState);
+      media?.removeEventListener?.("change", updateInstalledState);
+    };
+  }, [runtime.isNativeShell, runtime.isStandalonePwa]);
+
+  useEffect(() => {
+    if (showPasswordGenerator) {
+      const nextPassword = generatePassword(generatorOptions);
+      setGeneratedPassword(nextPassword);
+      setPasswordStrength(evaluatePassword(nextPassword));
+    }
+  }, [showPasswordGenerator]);
+
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") {
+      setResolvedTheme(themeMode === "dark" ? "dark" : "light");
+      return;
+    }
+
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const updateTheme = () =>
+      setResolvedTheme(themeMode === "system" ? getSystemTheme() : themeMode);
+    updateTheme();
+    if (typeof media.addEventListener === "function") {
+      media.addEventListener("change", updateTheme);
+      return () => media.removeEventListener("change", updateTheme);
+    }
+
+    media.addListener(updateTheme);
+    return () => media.removeListener(updateTheme);
+  }, [themeMode]);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle("dark", resolvedTheme === "dark");
+    document.documentElement.dataset.themeMode = resolvedTheme;
+  }, [resolvedTheme]);
+
+  useEffect(() => {
+    localStorage.setItem(THEME_KEY, themeMode);
+  }, [themeMode]);
+
+  useEffect(() => {
+    localStorage.setItem(LANGUAGE_KEY, language);
+  }, [language]);
+
+  useEffect(() => {
+    const closeMenu = () => setContextMenu(null);
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setContextMenu(null);
+    };
+    const handleScroll = () => {
+      setContextMenu(null);
+      if (scrollTimerRef.current) {
+        window.clearTimeout(scrollTimerRef.current);
+      }
+
+      const scrollTop = window.scrollY;
+      const viewportHeight = window.innerHeight;
+      const scrollHeight = document.documentElement.scrollHeight;
+      const atTop = scrollTop <= 4;
+      const atBottom = scrollTop + viewportHeight >= scrollHeight - 4;
+
+      if (atTop) {
+        setEdgeBounce("top");
+      } else if (atBottom) {
+        setEdgeBounce("bottom");
+      }
+
+      scrollTimerRef.current = window.setTimeout(
+        () => setEdgeBounce(null),
+        450,
+      );
+    };
+
+    window.addEventListener("click", closeMenu);
+    window.addEventListener("keydown", handleEscape);
+    window.addEventListener("scroll", handleScroll, { passive: true });
+    return () => {
+      window.removeEventListener("click", closeMenu);
+      window.removeEventListener("keydown", handleEscape);
+      window.removeEventListener("scroll", handleScroll);
+      if (scrollTimerRef.current) {
+        window.clearTimeout(scrollTimerRef.current);
+      }
+    };
+  }, []);
+
+  const lockVault = useCallback((message?: string) => {
+    setAuthenticated(false);
+    setVault(emptyVault);
+    setVaultSession(null);
+    setRsaKeypair(null);
+    setPublicKeyString("");
+    setPassphrase("");
+    setSelectedFolderId(ROOT_ID);
+    setSearchQuery("");
+    setSelectedFolderCardIds([]);
+    setSelectedCredentialIds([]);
+    setHighlightedCredentialId(null);
+    setContextMenu(null);
+    setShowSharingModal(false);
+    setShowImportModal(false);
+    setShowRotationWizard(false);
+    setShowVaultSnapshotModal(false);
+    setShowSyncCenter(false);
+    setShowConflictCenter(false);
+    setShowExtensionInstall(false);
+    setShowPasswordGenerator(false);
+    setPropertiesDialog({ open: false });
+    setHistoryDialog({ open: false });
+    setFolderDialog({ open: false, mode: "create", value: "" });
+    setCredentialRenameDialog({ open: false, value: "" });
+    setShowPropertiesPassword(false);
+    setError(message ?? null);
+    setHasStoredVault(Boolean(localStorage.getItem(STORAGE_KEY)));
+  }, []);
+
+  useEffect(() => {
+    if (!authenticated || !AUTO_LOCK_ON_BLUR) return;
+
+    const clearPendingAutoLock = () => {
+      if (autoLockTimerRef.current !== null) {
+        window.clearTimeout(autoLockTimerRef.current);
+        autoLockTimerRef.current = null;
+      }
+    };
+
+    const scheduleAutoLock = () => {
+      if (autoLockTimerRef.current !== null) return;
+      autoLockTimerRef.current = window.setTimeout(() => {
+        autoLockTimerRef.current = null;
+        lockVault(t.autoLocked);
+      }, AUTO_LOCK_DELAY_MS);
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        scheduleAutoLock();
+      } else {
+        clearPendingAutoLock();
+      }
+    };
+
+    const handleWindowFocus = () => clearPendingAutoLock();
+    const handleWindowBlur = () => scheduleAutoLock();
+
+    window.addEventListener("blur", handleWindowBlur);
+    window.addEventListener("focus", handleWindowFocus);
+    window.addEventListener("pagehide", handleWindowBlur);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      clearPendingAutoLock();
+      window.removeEventListener("blur", handleWindowBlur);
+      window.removeEventListener("focus", handleWindowFocus);
+      window.removeEventListener("pagehide", handleWindowBlur);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, [authenticated, lockVault, t.autoLocked]);
+
+  useEffect(() => {
+    const handleShortcuts = (event: KeyboardEvent) => {
+      if (!authenticated) return;
+      const target = event.target as HTMLElement | null;
+      const isTypingTarget =
+        target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
+      if (isTypingTarget || event.metaKey || event.ctrlKey || event.altKey)
+        return;
+
+      if (event.key === "/") {
+        event.preventDefault();
+        (
+          document.querySelector(
+            '[aria-label="Search credentials"]',
+          ) as HTMLInputElement | null
+        )?.focus();
+      } else if (event.key.toLowerCase() === "n") {
+        event.preventDefault();
+        composerRef.current?.scrollIntoView({
+          behavior: "smooth",
+          block: "start",
+        });
+      } else if (event.key.toLowerCase() === "g") {
+        event.preventDefault();
+        setPasswordGeneratorTarget("clipboard");
+        setShowPasswordGenerator(true);
+      } else if (event.key.toLowerCase() === "b") {
+        event.preventDefault();
+        setShowVaultSnapshotModal(true);
+      } else if (event.key.toLowerCase() === "r") {
+        event.preventDefault();
+        setShowRotationWizard(true);
+      }
+    };
+
+    window.addEventListener("keydown", handleShortcuts);
+    return () => window.removeEventListener("keydown", handleShortcuts);
+  }, [authenticated]);
+
+  useEffect(() => {
+    if (!availableVaultKeySizes.some((size) => size === vaultKeySize)) {
+      setVaultKeySize(availableVaultKeySizes[0]);
+    }
+  }, [availableVaultKeySizes, vaultKeySize]);
+
+  useEffect(() => {
+    if (
+      !availableRestoreKeySizes.some((size) => size === restoreOutputKeySize)
+    ) {
+      setRestoreOutputKeySize(availableRestoreKeySizes[0]);
+    }
+  }, [availableRestoreKeySizes, restoreOutputKeySize]);
+
+  useEffect(() => {
+    if (
+      !availableSnapshotImportKeySizes.some(
+        (size) => size === vaultSnapshotImportKeySize,
+      )
+    ) {
+      setVaultSnapshotImportKeySize(availableSnapshotImportKeySizes[0]);
+    }
+  }, [availableSnapshotImportKeySizes, vaultSnapshotImportKeySize]);
+
+  const persistVault = useCallback(
+    async (nextVault: Vault) => {
+      if (!vaultSession) return;
+      try {
+        const payload = await persistAsymmetricVault(nextVault, vaultSession);
+        localStorage.setItem(STORAGE_KEY, payload);
+        setHasStoredVault(true);
+      } catch (persistError) {
+        console.error(persistError);
+        setError("Unable to persist vault.");
+      }
+    },
+    [vaultSession],
+  );
+
+  useEffect(() => {
+    if (authenticated && vaultSession) {
+      persistVault(vault);
+    }
+  }, [authenticated, vaultSession, persistVault, vault]);
+
+  const handleExtensionRequest = useCallback(
+    async (request: {
+      action: string;
+      requestId: string;
+      domain?: string;
+      credentialId?: string;
+    }) => {
+      if (!authenticated || !vaultSession?.vaultKey) {
+        window.postMessage(
+          {
+            type: "EXTENSION_RESPONSE",
+            requestId: request.requestId,
+            error: "Vault not unlocked",
+          },
+          window.location.origin,
+        );
+        return;
+      }
+
+      try {
+        if (request.action === "getCredentialsForDomain") {
+          const credentials = vault.credentials.filter(
+            (credential) =>
+              credential.url && getHostname(credential.url) === request.domain,
+          );
+          window.postMessage(
+            {
+              type: "EXTENSION_RESPONSE",
+              requestId: request.requestId,
+              credentials: credentials.map((credential) => ({
+                id: credential.id,
+                name: credential.name,
+                username: credential.username,
+                url: credential.url,
+              })),
+            },
+            window.location.origin,
+          );
+          return;
+        }
+
+        if (request.action === "getCredential") {
+          const credential = vault.credentials.find(
+            (item) => item.id === request.credentialId,
+          );
+          if (!credential) {
+            window.postMessage(
+              {
+                type: "EXTENSION_RESPONSE",
+                requestId: request.requestId,
+                error: "Credential not found",
+              },
+              window.location.origin,
+            );
+            return;
+          }
+
+          touchCredential(credential.id);
+          window.postMessage(
+            {
+              type: "EXTENSION_RESPONSE",
+              requestId: request.requestId,
+              credential: {
+                username: credential.username,
+                password: credential.password,
+              },
+            },
+            window.location.origin,
+          );
+          return;
+        }
+
+        window.postMessage(
+          {
+            type: "EXTENSION_RESPONSE",
+            requestId: request.requestId,
+            error: "Unknown action",
+          },
+          window.location.origin,
+        );
+      } catch (extensionError) {
+        window.postMessage(
+          {
+            type: "EXTENSION_RESPONSE",
+            requestId: request.requestId,
+            error:
+              extensionError instanceof Error
+                ? extensionError.message
+                : "Unknown error",
+          },
+          window.location.origin,
+        );
+      }
+    },
+    [authenticated, touchCredential, vault.credentials, vaultSession?.vaultKey],
+  );
+
+  useEffect(() => {
+    const handleExtensionMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return;
+      if (event.data.type === "EXTENSION_REQUEST")
+        handleExtensionRequest(event.data);
+    };
+
+    window.addEventListener("message", handleExtensionMessage);
+    return () => window.removeEventListener("message", handleExtensionMessage);
+  }, [handleExtensionRequest]);
+
+  const closeRestoreOverwriteDialog = () => {
+    setRestoreOverwriteDialog({ open: false, step: 1, phrase: "" });
+  };
+
+  const updateSyncProvider = (
+    provider: NonNullable<Vault["sync"]>["syncProvider"],
+  ) => {
+    setVault((current) => ({
+      ...current,
+      sync: {
+        ...current.sync,
+        syncProvider: provider,
+        syncStatus:
+          provider === "browser-storage"
+            ? "idle"
+            : (current.sync?.syncStatus ?? "local-only"),
+        lastSyncAt: new Date().toISOString(),
+      },
+    }));
+  };
+
+  const resolveSyncConflict = (
+    conflictId: string,
+    resolution: "keep-local" | "use-imported" | "keep-both",
+  ) => {
+    const conflict = syncConflicts.find((item) => item.id === conflictId);
+    if (!conflict) return;
+
+    const now = new Date().toISOString();
+    setVault((current) => {
+      const existing = current.credentials.find(
+        (credential) => credential.id === conflict.existingCredentialId,
+      );
+      const incoming = current.credentials.find(
+        (credential) => credential.id === conflict.incomingCredentialId,
+      );
+
+      let nextCredentials = current.credentials;
+      if (resolution === "keep-local") {
+        nextCredentials = current.credentials.filter(
+          (credential) => credential.id !== conflict.incomingCredentialId,
+        );
+      } else if (resolution === "use-imported" && existing && incoming) {
+        nextCredentials = current.credentials
+          .map((credential) =>
+            credential.id === existing.id
+              ? {
+                  ...credential,
+                  name: incoming.name,
+                  username: incoming.username,
+                  password: incoming.password,
+                  url: incoming.url,
+                  notes: incoming.notes,
+                  folderId: incoming.folderId,
+                  updatedAt: now,
+                  history: [
+                    makeHistoryEntry(
+                      {
+                        name: incoming.name,
+                        username: incoming.username,
+                        password: incoming.password,
+                        url: incoming.url,
+                        notes: incoming.notes,
+                        folderId: incoming.folderId,
+                      },
+                      "updated",
+                      now,
+                    ),
+                    ...(credential.history ?? []),
+                  ],
+                }
+              : credential,
+          )
+          .filter(
+            (credential) => credential.id !== conflict.incomingCredentialId,
+          );
+      }
+
+      const nextConflicts = (current.sync?.conflicts ?? []).filter(
+        (item) => item.id !== conflictId,
+      );
+      return {
+        ...current,
+        credentials: nextCredentials,
+        sync: {
+          ...current.sync,
+          conflicts: nextConflicts,
+          conflictCount: nextConflicts.length,
+          syncStatus: nextConflicts.length ? "snapshot-merged" : "local-only",
+          lastSyncAt: now,
+        },
+      };
+    });
+
+    setHighlightedCredentialId(
+      resolution === "keep-both"
+        ? conflict.incomingCredentialId
+        : conflict.existingCredentialId,
+    );
+    if (syncConflicts.length <= 1) {
+      setShowConflictCenter(false);
+    }
+  };
+
+  const clearResolvedConflictState = () => {
+    setVault((current) => ({
+      ...current,
+      sync: {
+        ...current.sync,
+        conflicts: [],
+        conflictCount: 0,
+        syncStatus: "local-only",
+        lastSyncAt: new Date().toISOString(),
+      },
+    }));
+    setShowConflictCenter(false);
+  };
+
+  const promptInstallApp = async () => {
+    if (runtime.isNativeShell) {
+      setCopyHint(
+        `Noir Guard is already installed in the ${runtime.label} shell.`,
+      );
+      window.setTimeout(() => setCopyHint(""), 1800);
+      return;
+    }
+
+    if (!installPromptEvent) {
+      setCopyHint(
+        isAppInstalled
+          ? "Noir Guard is already installed."
+          : "Installation is not available in this browser yet.",
+      );
+      window.setTimeout(() => setCopyHint(""), 1800);
+      return;
+    }
+
+    await installPromptEvent.prompt();
+    const choice = await installPromptEvent.userChoice;
+    if (choice.outcome === "accepted") {
+      setIsAppInstalled(true);
+      setInstallPromptEvent(null);
+      setCopyHint("Noir Guard installation started.");
+    }
+    window.setTimeout(() => setCopyHint(""), 1800);
+  };
+
+  const toggleFolderCardSelection = (folderId: string, selected: boolean) => {
+    setSelectedFolderCardIds((current) =>
+      selected
+        ? [...new Set([...current, folderId])]
+        : current.filter((id) => id !== folderId),
+    );
+  };
+
+  const openFolderDialog = (
+    mode: "create" | "rename",
+    config: { parentId?: string; folderId?: string; value?: string },
+  ) => {
+    setFolderDialog({
+      open: true,
+      mode,
+      parentId: config.parentId,
+      folderId: config.folderId,
+      value: config.value ?? "",
+    });
+    setContextMenu(null);
+  };
+
+  const submitFolderDialog = () => {
+    const name = folderDialog.value.trim();
+    if (!name) {
+      setError("Folder name is required.");
+      return;
+    }
+
+    if (folderDialog.mode === "create") {
+      const folder: Folder = {
+        id: makeId(),
+        name,
+        icon: "📁",
+        parentId: folderDialog.parentId ?? selectedFolderId,
+        favorite: false,
+      };
+      setVault((current) => ({
+        ...current,
+        folders: [...current.folders, folder],
+      }));
+    }
+
+    if (folderDialog.mode === "rename" && folderDialog.folderId) {
+      setVault((current) => ({
+        ...current,
+        folders: current.folders.map((folder) =>
+          folder.id === folderDialog.folderId ? { ...folder, name } : folder,
+        ),
+      }));
+    }
+
+    setFolderDialog({ open: false, mode: "create", value: "" });
+    setError(null);
+  };
+
+  const deleteFolder = (folderId: string) => {
+    if (folderId === ROOT_ID) {
+      setError("Cannot delete the root folder.");
+      return;
+    }
+
+    const hasChildren = vault.folders.some(
+      (folder) => folder.parentId === folderId,
+    );
+    const hasCredentials = vault.credentials.some(
+      (credential) => credential.folderId === folderId,
+    );
+    if (hasChildren || hasCredentials) {
+      setError("Folder must be empty before deletion.");
+      return;
+    }
+
+    setVault((current) => ({
+      ...current,
+      folders: current.folders.filter((folder) => folder.id !== folderId),
+    }));
+    setContextMenu(null);
+  };
+
+  const toggleFolderFavorite = (folderId: string) => {
+    if (folderId === ROOT_ID) return;
+    setVault((current) => ({
+      ...current,
+      folders: current.folders.map((folder) =>
+        folder.id === folderId
+          ? { ...folder, favorite: !folder.favorite }
+          : folder,
+      ),
+    }));
+    setContextMenu(null);
+  };
+
+  const toggleCredentialFavorite = (credentialId: string) => {
+    setVault((current) => ({
+      ...current,
+      credentials: current.credentials.map((credential) =>
+        credential.id === credentialId
+          ? { ...credential, favorite: !credential.favorite }
+          : credential,
+      ),
+    }));
+    setContextMenu(null);
+  };
+
+  const addCredential = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const name = String(data.get("name") ?? "").trim();
+    const username = String(data.get("username") ?? "").trim();
+    const password = String(data.get("password") ?? "").trim();
+    const url = String(data.get("url") ?? "").trim();
+    const notes = String(data.get("notes") ?? "").trim();
+    const kind = String(data.get("kind") ?? "generic").trim() as CredentialKind;
+    const config: CredentialConnectionConfig = {
+      ...getDefaultCredentialConfig(kind),
+      host: String(data.get("config_host") ?? "").trim() || undefined,
+      port: String(data.get("config_port") ?? "").trim() || undefined,
+      database: String(data.get("config_database") ?? "").trim() || undefined,
+      path: String(data.get("config_path") ?? "").trim() || undefined,
+      protocol: String(data.get("config_protocol") ?? "").trim() || undefined,
+      usageVariant:
+        String(data.get("config_usageVariant") ?? "").trim() ||
+        getDefaultCredentialConfig(kind).usageVariant,
+      sshKeyPath:
+        String(data.get("config_sshKeyPath") ?? "").trim() || undefined,
+      tls: String(data.get("config_tls") ?? "") === "on",
+    };
+
+    if (!name || !username || !password) {
+      setError("Name, username, and password are required.");
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const nextCredential: VaultCredential = {
+      id: makeId(),
+      name,
+      icon: suggestIconFromUrl(url || undefined),
+      kind,
+      config,
+      username,
+      password,
+      url: url || undefined,
+      notes: notes || undefined,
+      createdAt: now,
+      updatedAt: now,
+      folderId: selectedFolderId,
+      favorite: false,
+      history: [
+        makeHistoryEntry(
+          {
+            name,
+            username,
+            password,
+            url: url || undefined,
+            notes: notes || undefined,
+            folderId: selectedFolderId,
+          },
+          "created",
+          now,
+        ),
+      ],
+    };
+
+    setVault((current) => ({
+      ...current,
+      credentials: [...current.credentials, nextCredential],
+      sync: {
+        ...current.sync,
+        syncStatus: "local-only",
+        syncProvider: "manual-snapshot",
+      },
+    }));
+    form.reset();
+    setComposerPassword("");
+    setComposerCredentialKind("generic");
+    setComposerConnectionConfig(getDefaultCredentialConfig("generic"));
+    setPasswordStrength(null);
+    setError(null);
+  };
+
+  const deleteCredential = (credentialId: string) => {
+    setVault((current) => ({
+      ...current,
+      credentials: current.credentials.filter(
+        (credential) => credential.id !== credentialId,
+      ),
+      sync: {
+        ...current.sync,
+        syncStatus: "local-only",
+        syncProvider: "manual-snapshot",
+      },
+    }));
+    setSelectedCredentialIds((current) =>
+      current.filter((id) => id !== credentialId),
+    );
+    setContextMenu(null);
+  };
+
+  const duplicateCredential = (credentialId: string) => {
+    const source = vault.credentials.find(
+      (credential) => credential.id === credentialId,
+    );
+    if (!source) return;
+    const now = new Date().toISOString();
+    const duplicate: VaultCredential = {
+      ...source,
+      id: makeId(),
+      name: `${source.name} copy`,
+      createdAt: now,
+      updatedAt: now,
+      config: source.config ? { ...source.config } : undefined,
+      history: [
+        makeHistoryEntry(
+          {
+            name: `${source.name} copy`,
+            username: source.username,
+            password: source.password,
+            url: source.url,
+            notes: source.notes,
+            folderId: source.folderId,
+          },
+          "created",
+          now,
+        ),
+      ],
+    };
+    setVault((current) => ({
+      ...current,
+      credentials: [...current.credentials, duplicate],
+    }));
+    setHighlightedCredentialId(duplicate.id);
+    setContextMenu(null);
+  };
+
+  const moveCredential = (credentialId: string, folderId: string) => {
+    const now = new Date().toISOString();
+    setVault((current) => ({
+      ...current,
+      credentials: current.credentials
+        .map((credential) =>
+          credential.id === credentialId
+            ? { ...credential, folderId, updatedAt: now }
+            : credential,
+        )
+        .map((credential) =>
+          credential.id === credentialId
+            ? {
+                ...credential,
+                history: [
+                  makeHistoryEntry(credential, "moved", now),
+                  ...(credential.history ?? []),
+                ],
+              }
+            : credential,
+        ),
+    }));
+    setCopyHint("Credential moved.");
+    window.setTimeout(() => setCopyHint(""), 1500);
+  };
+
+  const copyCredential = async (credentialId: string, password: string) => {
+    try {
+      await navigator.clipboard.writeText(password);
+      touchCredential(credentialId);
+      setCopyHint("Password copied. Clipboard clears in 5 seconds.");
+      window.setTimeout(async () => {
+        await navigator.clipboard.writeText("");
+        setCopyHint("Clipboard cleared.");
+        window.setTimeout(() => setCopyHint(""), 1500);
+      }, 5000);
+    } catch {
+      setError("Unable to write to clipboard.");
+    }
+  };
+
+  const generateNewPassword = () => {
+    const nextPassword = generatePassword(generatorOptions);
+    setGeneratedPassword(nextPassword);
+    setPasswordStrength(evaluatePassword(nextPassword));
+  };
+
+  const normalizeRestoreSource = (
+    name: string,
+    payload: string,
+  ): RestoreSourceState => {
+    let algorithm: SupportedAsymmetricVaultAlgorithm | "dsa" = "rsa-oaep";
+    let keySize = 3072;
+    let requiresKeyParams = false;
+
+    try {
+      const parsed = JSON.parse(payload) as {
+        algorithm?: SupportedAsymmetricVaultAlgorithm;
+        keySize?: number;
+        type?: string;
+      };
+      if (parsed.type === "asymmetric-vault") {
+        if (parsed.algorithm) algorithm = parsed.algorithm;
+        if (parsed.keySize) keySize = parsed.keySize;
+        requiresKeyParams = !parsed.algorithm || !parsed.keySize;
+      }
+    } catch {
+      requiresKeyParams = false;
+    }
+
+    return {
+      id: makeId(),
+      name,
+      passphrase: "",
+      payload,
+      requiresKeyParams,
+      algorithm,
+      keySize,
+    };
+  };
+
+  const openCredentialImportPicker = async () => {
+    try {
+      const files = await pickTextFiles({
+        description: "Noir Guard or KeePass import files",
+        accept: {
+          "application/json": [".noir"],
+          "text/plain": [".noir", ".kdbx", ".kdb"],
+          "application/octet-stream": [".kdbx", ".kdb"],
+        },
+      });
+      if (files === null) {
+        importFileInputRef.current?.click();
+        return;
+      }
+      if (files[0]) {
+        const picked = files[0];
+        const normalizedName = picked.name.toLowerCase();
+        const detectedFormat = normalizedName.endsWith(".kdbx")
+          ? "kdbx"
+          : normalizedName.endsWith(".kdb")
+            ? "kdb"
+            : "noir";
+
+        setImportFileName(picked.name);
+        setImportFileFormat(detectedFormat);
+        if (detectedFormat === "noir") {
+          setImportPayload(picked.text);
+          setImportFileData(null);
+          setImportPassphrase("");
+        } else {
+          setImportPayload("");
+          setImportFileData(picked.arrayBuffer);
+        }
+      }
+    } catch (pickerError) {
+      if ((pickerError as Error).name !== "AbortError") {
+        setError("Unable to open the credential import picker.");
+      }
+    }
+  };
+
+  const openVaultSnapshotPicker = async () => {
+    try {
+      const files = await pickTextFiles({
+        description: "Encrypted Noir Guard vault snapshots",
+        accept: {
+          "application/json": [".noirvault", ".json"],
+          "text/plain": [".noirvault", ".txt"],
+        },
+      });
+      if (files === null) {
+        vaultSnapshotFileInputRef.current?.click();
+        return;
+      }
+      if (files[0]) {
+        setVaultSnapshotPayload(files[0].text);
+      }
+    } catch (pickerError) {
+      if ((pickerError as Error).name !== "AbortError") {
+        setError("Unable to open the vault snapshot picker.");
+      }
+    }
+  };
+
+  const useGeneratedPassword = async () => {
+    if (!generatedPassword) return;
+    if (passwordGeneratorTarget === "composer") {
+      setComposerPassword(generatedPassword);
+      setPasswordStrength(evaluatePassword(generatedPassword));
+      setShowPasswordGenerator(false);
+      setCopyHint("Generated password placed in the composer.");
+      window.setTimeout(() => setCopyHint(""), 2500);
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(generatedPassword);
+      setCopyHint("Generated password copied. Paste it into the composer.");
+      setShowPasswordGenerator(false);
+      window.setTimeout(() => setCopyHint(""), 2500);
+    } catch {
+      setError("Unable to copy the generated password.");
+    }
+  };
+
+  const checkPasswordStrength = (value: string) => {
+    setPasswordStrength(value ? evaluatePassword(value) : null);
+  };
+
+  const shareCredentials = async () => {
+    if (
+      !rsaKeypair ||
+      !selectedCredentialsForSharing.length ||
+      !recipientPublicKey.trim()
+    ) {
+      setError("Select credentials and provide a recipient public key.");
+      return;
+    }
+
+    try {
+      const recipientKey = await importPublicKey(recipientPublicKey.trim());
+      const credentials = vault.credentials.filter((credential) =>
+        selectedCredentialsForSharing.includes(credential.id),
+      );
+      const encryptedPayload = await encryptCredentialsForSharing(
+        credentials,
+        recipientKey,
+      );
+      const suggestedName = `shared-credentials-${new Date().toISOString().slice(0, 10)}.noir`;
+      let usedSystemSave = false;
+      try {
+        usedSystemSave = await saveTextFile({
+          suggestedName,
+          description: "Encrypted shared Noir Guard credentials",
+          content: encryptedPayload,
+          mimeType: "application/json",
+          accept: {
+            "application/json": [".noir"],
+          },
+        });
+      } catch (saveError) {
+        if ((saveError as Error).name === "AbortError") {
+          return;
+        }
+        throw saveError;
+      }
+      if (!usedSystemSave) {
+        downloadTextFile(suggestedName, encryptedPayload, "application/json");
+      }
+      setShowSharingModal(false);
+      setSelectedCredentialsForSharing([]);
+      setRecipientPublicKey("");
+      setError(null);
+    } catch (shareError) {
+      console.error(shareError);
+      setError("Failed to share credentials. Check the public key format.");
+    }
+  };
+
+  const importCredentials = async () => {
+    if (importFileFormat === "kdb") {
+      setError(
+        "Legacy KeePass .kdb files are not supported in the browser importer yet. Convert the database to .kdbx, then import it here.",
+      );
+      return;
+    }
+
+    if (importFileFormat === "kdbx") {
+      if (!importFileData || !importPassphrase.trim()) {
+        setError("Choose a .kdbx file and provide its passphrase.");
+        return;
+      }
+
+      try {
+        const imported = await importKdbxCredentials(
+          importFileData,
+          importPassphrase,
+          selectedFolderId,
+        );
+
+        if (!imported.length) {
+          setError("The selected KeePass database did not contain any entries.");
+          return;
+        }
+
+        setVault((current) => ({
+          ...current,
+          credentials: [...current.credentials, ...imported],
+          sync: {
+            ...current.sync,
+            syncStatus: "local-only",
+            syncProvider: "manual-snapshot",
+          },
+        }));
+        setShowImportModal(false);
+        setImportPayload("");
+        setImportFileName("");
+        setImportFileData(null);
+        setImportPassphrase("");
+        setImportFileFormat(null);
+        setError(null);
+      } catch (importError) {
+        console.error(importError);
+        setError(
+          "Failed to import the KeePass database. Verify the passphrase and file format, then try again.",
+        );
+      }
+      return;
+    }
+
+    if (!rsaKeypair || !importPayload.trim()) {
+      setError("Please provide an encrypted payload.");
+      return;
+    }
+
+    try {
+      const imported = await decryptSharedCredentials(
+        importPayload.trim(),
+        rsaKeypair.privateKey,
+      );
+      const now = new Date().toISOString();
+      setVault((current) => ({
+        ...current,
+        credentials: [
+          ...current.credentials,
+          ...imported.map((credential: VaultCredential) => ({
+            ...credential,
+            id: makeId(),
+            folderId: selectedFolderId,
+            createdAt: now,
+            updatedAt: now,
+            favorite: false,
+            history: [
+              makeHistoryEntry(
+                {
+                  name: credential.name,
+                  username: credential.username,
+                  password: credential.password,
+                  url: credential.url,
+                  notes: credential.notes,
+                  folderId: selectedFolderId,
+                },
+                "imported",
+                now,
+              ),
+              ...(credential.history ?? []),
+            ],
+          })),
+        ],
+        sync: {
+          ...current.sync,
+          syncStatus: "local-only",
+          syncProvider: "manual-snapshot",
+        },
+      }));
+      setShowImportModal(false);
+      setImportPayload("");
+      setImportFileName("");
+      setImportFileData(null);
+      setImportPassphrase("");
+      setImportFileFormat(null);
+      setError(null);
+    } catch (importError) {
+      console.error(importError);
+      setError(
+        "Failed to import credentials. Verify the .noir content and your keypair.",
+      );
+    }
+  };
+
+  const handleFileImport = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+
+    const normalizedName = file.name.toLowerCase();
+    const detectedFormat = normalizedName.endsWith(".kdbx")
+      ? "kdbx"
+      : normalizedName.endsWith(".kdb")
+        ? "kdb"
+        : "noir";
+
+    setImportFileName(file.name);
+    setImportFileFormat(detectedFormat);
+
+    const reader = new FileReader();
+    if (detectedFormat === "noir") {
+      reader.onload = (loadEvent) => {
+        setImportPayload(String(loadEvent.target?.result ?? ""));
+        setImportFileData(null);
+        setImportPassphrase("");
+      };
+      reader.readAsText(file);
+    } else {
+      reader.onload = (loadEvent) => {
+        const result = loadEvent.target?.result;
+        setImportPayload("");
+        setImportFileData(result instanceof ArrayBuffer ? result : null);
+      };
+      reader.readAsArrayBuffer(file);
+    }
+  };
+
+  const handleVaultSnapshotFileImport = (
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = (loadEvent) =>
+      setVaultSnapshotPayload(String(loadEvent.target?.result ?? ""));
+    reader.readAsText(file);
+  };
+
+  const exportVaultSnapshot = async () => {
+    if (!vaultSession?.vaultKey) return;
+    try {
+      const payload = await persistAsymmetricVault(vault, vaultSession, {
+        includeKeyParams: vaultSnapshotIncludeKeyParams,
+      });
+      const suggestedName = `noir-guard-vault-${new Date().toISOString().slice(0, 10)}.noirvault`;
+      let usedSystemSave = false;
+      try {
+        usedSystemSave = await saveTextFile({
+          suggestedName,
+          description: "Encrypted Noir Guard vault snapshot",
+          content: payload,
+          mimeType: "text/plain",
+          accept: {
+            "text/plain": [".noirvault"],
+            "application/json": [".noirvault"],
+          },
+        });
+      } catch (saveError) {
+        if ((saveError as Error).name === "AbortError") {
+          return;
+        }
+        throw saveError;
+      }
+      if (!usedSystemSave) {
+        downloadTextFile(suggestedName, payload, "text/plain");
+      }
+      setVault((current) => ({
+        ...current,
+        sync: {
+          ...current.sync,
+          syncStatus: "snapshot-exported",
+          syncProvider: "manual-snapshot",
+          lastSnapshotAt: new Date().toISOString(),
+          lastSyncAt: new Date().toISOString(),
+        },
+      }));
+      setCopyHint(
+        vaultSnapshotIncludeKeyParams
+          ? "Encrypted snapshot exported."
+          : `Encrypted snapshot exported without key params. Save these manually: ${vaultSession.algorithm} / ${vaultSession.keySize}.`,
+      );
+      window.setTimeout(() => setCopyHint(""), 1800);
+    } catch (snapshotError) {
+      console.error(snapshotError);
+      setError("Failed to export the encrypted vault snapshot.");
+    }
+  };
+
+  const importVaultSnapshot = async () => {
+    if (!vaultSession?.vaultKey || !vaultSnapshotPayload.trim()) {
+      setError("Provide an encrypted snapshot payload.");
+      return;
+    }
+
+    try {
+      const snapshotPayload = vaultSnapshotPayload.trim();
+      const decrypted = isAsymmetricVaultPayload(snapshotPayload)
+        ? (
+            await unlockStoredVaultPayload(snapshotPayload, passphrase, {
+              algorithm:
+                vaultSnapshotImportAlgorithm === "dsa"
+                  ? "rsa-oaep"
+                  : vaultSnapshotImportAlgorithm,
+              keySize: vaultSnapshotImportKeySize,
+            })
+          ).vault
+        : normalizeVault(
+            await decryptVault(snapshotPayload, vaultSession.vaultKey),
+          );
+      const nextVault: Vault =
+        vaultSnapshotMode === "replace"
+          ? {
+              ...decrypted,
+              sync: {
+                ...decrypted.sync,
+                syncStatus: "snapshot-restored",
+                syncProvider: "manual-snapshot",
+                conflictCount: 0,
+                conflicts: [],
+                lastSyncAt: new Date().toISOString(),
+                lastSnapshotAt:
+                  vault.sync?.lastSnapshotAt ?? new Date().toISOString(),
+              },
+            }
+          : (() => {
+              const folderIdMap = new Map<string, string>([[ROOT_ID, ROOT_ID]]);
+              const mergedFolders = decrypted.folders
+                .filter((folder) => folder.id !== ROOT_ID)
+                .map((folder) => {
+                  const nextId = makeId();
+                  folderIdMap.set(folder.id, nextId);
+                  return { ...folder, id: nextId };
+                })
+                .map((folder) => ({
+                  ...folder,
+                  parentId: folder.parentId
+                    ? (folderIdMap.get(folder.parentId) ?? ROOT_ID)
+                    : ROOT_ID,
+                }));
+
+              const conflicts: SyncConflict[] = [];
+              const importedCredentials = decrypted.credentials.map(
+                (credential) => {
+                  const importedId = makeId();
+                  const existing = vault.credentials.find(
+                    (item) =>
+                      item.username === credential.username &&
+                      getHostname(item.url) === getHostname(credential.url),
+                  );
+
+                  if (existing) {
+                    conflicts.push({
+                      id: makeId(),
+                      existingCredentialId: existing.id,
+                      incomingCredentialId: importedId,
+                      username: credential.username,
+                      hostname: getHostname(credential.url),
+                      existingName: existing.name,
+                      incomingName: credential.name,
+                      existingUpdatedAt: existing.updatedAt,
+                      incomingUpdatedAt: credential.updatedAt,
+                    });
+                  }
+
+                  return {
+                    ...credential,
+                    id: importedId,
+                    folderId:
+                      folderIdMap.get(credential.folderId) ?? selectedFolderId,
+                    history: credential.history ?? [],
+                  };
+                },
+              );
+
+              return {
+                folders: [...vault.folders, ...mergedFolders],
+                credentials: [...vault.credentials, ...importedCredentials],
+                sync: {
+                  ...vault.sync,
+                  syncStatus: "snapshot-merged" as const,
+                  syncProvider: "manual-snapshot" as const,
+                  conflictCount: conflicts.length,
+                  conflicts,
+                  lastSyncAt: new Date().toISOString(),
+                  lastSnapshotAt: vault.sync?.lastSnapshotAt,
+                },
+              };
+            })();
+
+      setVault(normalizeVault(nextVault));
+      setShowVaultSnapshotModal(false);
+      setShowConflictCenter(Boolean(nextVault.sync?.conflicts?.length));
+      setVaultSnapshotPayload("");
+      setSelectedCredentialIds([]);
+      setCopyHint(
+        `Vault snapshot ${vaultSnapshotMode === "replace" ? "restored" : "merged"}.`,
+      );
+      window.setTimeout(() => setCopyHint(""), 1800);
+    } catch (snapshotError) {
+      console.error(snapshotError);
+      setError(
+        "Failed to import vault snapshot. Make sure it was created with the same passphrase.",
+      );
+    }
+  };
+
+  const applyRotationPlan = () => {
+    if (!activeRotationCredential || !rotationPassword.trim()) {
+      setError("Select a credential and provide the rotated password.");
+      return;
+    }
+
+    const now = new Date().toISOString();
+    setVault((current) => ({
+      ...current,
+      credentials: current.credentials.map((credential) =>
+        credential.id === activeRotationCredential.id
+          ? {
+              ...credential,
+              password: rotationPassword.trim(),
+              updatedAt: now,
+              lastUsedAt: now,
+              history: [
+                makeHistoryEntry(
+                  {
+                    name: credential.name,
+                    username: credential.username,
+                    password: rotationPassword.trim(),
+                    url: credential.url,
+                    notes: credential.notes,
+                    folderId: credential.folderId,
+                  },
+                  "rotated",
+                  now,
+                ),
+                ...(credential.history ?? []),
+              ],
+            }
+          : credential,
+      ),
+      sync: {
+        ...current.sync,
+        syncStatus: "local-only",
+        syncProvider: "manual-snapshot",
+      },
+    }));
+    setShowRotationWizard(false);
+    setRotationPassword("");
+    setCopyHint("Credential rotation applied.");
+    window.setTimeout(() => setCopyHint(""), 1800);
+  };
+
+  const toggleCredentialSelection = (
+    credentialId: string,
+    checked: boolean,
+  ) => {
+    setSelectedCredentialIds((current) =>
+      checked
+        ? [...new Set([...current, credentialId])]
+        : current.filter((id) => id !== credentialId),
+    );
+  };
+
+  const bulkFavoriteSelected = () => {
+    if (!selectedCredentialIds.length && !selectedFolderCardIds.length) return;
+    setVault((current) => ({
+      ...current,
+      folders: current.folders.map((folder) =>
+        selectedFolderCardIds.includes(folder.id)
+          ? { ...folder, favorite: true }
+          : folder,
+      ),
+      credentials: current.credentials.map((credential) =>
+        selectedCredentialIds.includes(credential.id)
+          ? { ...credential, favorite: true }
+          : credential,
+      ),
+      sync: {
+        ...current.sync,
+        syncStatus: "local-only",
+        syncProvider: "manual-snapshot",
+      },
+    }));
+  };
+
+  const bulkDeleteSelected = () => {
+    if (!selectedCredentialIds.length && !selectedFolderCardIds.length) return;
+    const blockedFolderIds = selectedFolderCardIds.filter(
+      (folderId) =>
+        vault.folders.some((folder) => folder.parentId === folderId) ||
+        vault.credentials.some(
+          (credential) => credential.folderId === folderId,
+        ),
+    );
+    const deletableFolderIds = selectedFolderCardIds.filter(
+      (folderId) => !blockedFolderIds.includes(folderId),
+    );
+    setVault((current) => ({
+      ...current,
+      folders: current.folders.filter(
+        (folder) =>
+          folder.id === ROOT_ID || !deletableFolderIds.includes(folder.id),
+      ),
+      credentials: current.credentials.filter(
+        (credential) => !selectedCredentialIds.includes(credential.id),
+      ),
+      sync: {
+        ...current.sync,
+        syncStatus: "local-only",
+        syncProvider: "manual-snapshot",
+      },
+    }));
+    setSelectedCredentialIds([]);
+    setSelectedFolderCardIds([]);
+    if (blockedFolderIds.length) {
+      setError("Only empty folders can be deleted from bulk actions.");
+    }
+  };
+
+  const bulkShareSelected = () => {
+    if (!selectedCredentialIds.length) return;
+    setSelectedCredentialsForSharing(selectedCredentialIds);
+    setShowSharingModal(true);
+  };
+
+  const openHistoryDialog = (credentialId: string) => {
+    const credential = vault.credentials.find(
+      (item) => item.id === credentialId,
+    );
+    setHistoryDialog({
+      open: true,
+      credentialId,
+      versionId: credential?.history?.[0]?.id,
+    });
+    setContextMenu(null);
+  };
+
+  const openCredentialRenameDialog = (credentialId: string) => {
+    const credential = vault.credentials.find(
+      (item) => item.id === credentialId,
+    );
+    if (!credential) return;
+    setCredentialRenameDialog({
+      open: true,
+      credentialId,
+      value: credential.name,
+    });
+    setContextMenu(null);
+  };
+
+  const submitCredentialRename = () => {
+    const name = credentialRenameDialog.value.trim();
+    if (!credentialRenameDialog.credentialId || !name) {
+      setError("Credential name is required.");
+      return;
+    }
+
+    const now = new Date().toISOString();
+    setVault((current) => ({
+      ...current,
+      credentials: current.credentials.map((credential) =>
+        credential.id === credentialRenameDialog.credentialId
+          ? {
+              ...credential,
+              name,
+              updatedAt: now,
+              history: [
+                makeHistoryEntry(
+                  {
+                    name,
+                    username: credential.username,
+                    password: credential.password,
+                    url: credential.url,
+                    notes: credential.notes,
+                    folderId: credential.folderId,
+                  },
+                  "updated",
+                  now,
+                ),
+                ...(credential.history ?? []),
+              ],
+            }
+          : credential,
+      ),
+    }));
+    setCredentialRenameDialog({ open: false, value: "" });
+    setError(null);
+  };
+
+  const openPropertiesDialog = (
+    target: Extract<PropertiesDialogState, { open: true }>,
+  ) => {
+    setPropertiesDialog(target);
+    setContextMenu(null);
+  };
+
+  const updatePropertiesIcon = (icon: string) => {
+    const nextIcon = icon.trim().slice(0, 2);
+    if (!propertiesDialog.open) return;
+
+    if (propertiesDialog.type === "folder") {
+      setVault((current) => ({
+        ...current,
+        folders: current.folders.map((folder) =>
+          folder.id === propertiesDialog.folderId
+            ? { ...folder, icon: nextIcon || undefined }
+            : folder,
+        ),
+      }));
+      return;
+    }
+
+    setVault((current) => ({
+      ...current,
+      credentials: current.credentials.map((credential) =>
+        credential.id === propertiesDialog.credentialId
+          ? { ...credential, icon: nextIcon || undefined }
+          : credential,
+      ),
+    }));
+  };
+
+  const updateCredentialProperties = (changes: Partial<VaultCredential>) => {
+    if (!propertiesDialog.open || propertiesDialog.type !== "credential")
+      return;
+    setVault((current) => ({
+      ...current,
+      credentials: current.credentials.map((credential) =>
+        credential.id === propertiesDialog.credentialId
+          ? { ...credential, ...changes, updatedAt: new Date().toISOString() }
+          : credential,
+      ),
+    }));
+  };
+
+  const updateCredentialConfig = (
+    changes: Partial<CredentialConnectionConfig>,
+  ) => {
+    if (!activePropertiesCredential) return;
+    updateCredentialProperties({
+      config: {
+        ...getDefaultCredentialConfig(
+          activePropertiesCredential.kind ?? "generic",
+        ),
+        ...(activePropertiesCredential.config ?? {}),
+        ...changes,
+      },
+    });
+  };
+
+  const restoreHistoryVersion = () => {
+    if (!activeHistoryCredential || !selectedHistoryVersion) return;
+    const now = new Date().toISOString();
+    setVault((current) => ({
+      ...current,
+      credentials: current.credentials.map((credential) =>
+        credential.id === activeHistoryCredential.id
+          ? {
+              ...credential,
+              name: selectedHistoryVersion.name,
+              username: selectedHistoryVersion.username,
+              password: selectedHistoryVersion.password,
+              url: selectedHistoryVersion.url,
+              notes: selectedHistoryVersion.notes,
+              folderId: selectedHistoryVersion.folderId,
+              updatedAt: now,
+              history: [
+                makeHistoryEntry(
+                  {
+                    name: selectedHistoryVersion.name,
+                    username: selectedHistoryVersion.username,
+                    password: selectedHistoryVersion.password,
+                    url: selectedHistoryVersion.url,
+                    notes: selectedHistoryVersion.notes,
+                    folderId: selectedHistoryVersion.folderId,
+                  },
+                  "restored",
+                  now,
+                ),
+                ...(credential.history ?? []),
+              ],
+            }
+          : credential,
+      ),
+      sync: {
+        ...current.sync,
+        syncStatus: "local-only",
+        syncProvider: "manual-snapshot",
+      },
+    }));
+    setSelectedFolderId(selectedHistoryVersion.folderId);
+    setHighlightedCredentialId(activeHistoryCredential.id);
+    setHistoryDialog({ open: false });
+    setCopyHint("Credential version restored.");
+    window.setTimeout(() => setCopyHint(""), 1800);
+  };
+
+  const jumpToFavoriteCredential = (credentialId: string) => {
+    const credential = vault.credentials.find(
+      (item) => item.id === credentialId,
+    );
+    if (!credential) return;
+    setSelectedFolderId(credential.folderId);
+    setHighlightedCredentialId(credential.id);
+    setCopyHint(`Opened ${credential.name}.`);
+    window.setTimeout(() => setCopyHint(""), 1200);
+  };
+
+  const openWorkspaceMenu = (event: React.MouseEvent<HTMLElement>) => {
+    event.preventDefault();
+    setContextMenu({
+      type: "workspace",
+      folderId: selectedFolderId,
+      x: event.clientX,
+      y: event.clientY,
+    });
+  };
+
+  const currentPath = getFolderPath(selectedFolderId);
+  const currentPathLabel = currentPath
+    .map((folder) => (folder.name === "Root" ? t.root : folder.name))
+    .join(" / ");
+
+  const folderMenuTarget =
+    contextMenu?.type === "folder"
+      ? vault.folders.find((folder) => folder.id === contextMenu.folderId)
+      : null;
+  const credentialMenuTarget =
+    contextMenu?.type === "credential"
+      ? vault.credentials.find(
+          (credential) => credential.id === contextMenu.credentialId,
+        )
+      : null;
+
+  const contextActions = contextMenu
+    ? contextMenu.type === "workspace"
+      ? [
+          {
+            label: "New folder",
+            action: () =>
+              openFolderDialog("create", { parentId: contextMenu.folderId }),
+          },
+          {
+            label: "New credential",
+            action: () =>
+              composerRef.current?.scrollIntoView({
+                behavior: "smooth",
+                block: "start",
+              }),
+          },
+          {
+            label: "Generate password",
+            action: () => {
+              setPasswordGeneratorTarget("clipboard");
+              setShowPasswordGenerator(true);
+            },
+          },
+          {
+            label: "Import credentials",
+            action: () => setShowImportModal(true),
+          },
+          {
+            label: "Vault backup",
+            action: () => setShowVaultSnapshotModal(true),
+          },
+        ]
+      : contextMenu.type === "folder" && folderMenuTarget
+        ? [
+            {
+              label: "Open folder",
+              action: () => setSelectedFolderId(folderMenuTarget.id),
+            },
+            {
+              label: "New subfolder",
+              action: () =>
+                openFolderDialog("create", { parentId: folderMenuTarget.id }),
+            },
+            {
+              label: folderMenuTarget.favorite
+                ? "Remove from favorites"
+                : "Add to favorites",
+              action: () => toggleFolderFavorite(folderMenuTarget.id),
+            },
+            {
+              label: "Rename",
+              action: () =>
+                openFolderDialog("rename", {
+                  folderId: folderMenuTarget.id,
+                  value: folderMenuTarget.name,
+                }),
+            },
+            {
+              label: "Properties",
+              action: () =>
+                openPropertiesDialog({
+                  open: true,
+                  type: "folder",
+                  folderId: folderMenuTarget.id,
+                }),
+            },
+            ...(folderMenuTarget.id !== ROOT_ID
+              ? [
+                  {
+                    label: "Delete",
+                    action: () => deleteFolder(folderMenuTarget.id),
+                    destructive: true,
+                  },
+                ]
+              : []),
+          ]
+        : contextMenu.type === "credential" && credentialMenuTarget
+          ? [
+              {
+                label: "Copy password",
+                action: () =>
+                  copyCredential(
+                    credentialMenuTarget.id,
+                    credentialMenuTarget.password,
+                  ),
+              },
+              {
+                label: "Duplicate",
+                action: () => duplicateCredential(credentialMenuTarget.id),
+              },
+              {
+                label: credentialMenuTarget.favorite
+                  ? "Remove from favorites"
+                  : "Add to favorites",
+                action: () => toggleCredentialFavorite(credentialMenuTarget.id),
+              },
+              {
+                label: "Rename",
+                action: () =>
+                  openCredentialRenameDialog(credentialMenuTarget.id),
+              },
+              {
+                label: "Plan rotation",
+                action: () => {
+                  setRotationCredentialId(credentialMenuTarget.id);
+                  setShowRotationWizard(true);
+                },
+              },
+              {
+                label: "View history",
+                action: () => openHistoryDialog(credentialMenuTarget.id),
+              },
+              {
+                label: "Properties",
+                action: () =>
+                  openPropertiesDialog({
+                    open: true,
+                    type: "credential",
+                    credentialId: credentialMenuTarget.id,
+                  }),
+              },
+              {
+                label: "Delete",
+                action: () => deleteCredential(credentialMenuTarget.id),
+                destructive: true,
+              },
+            ]
+          : []
+    : [];
+  return (
+    <main
+      className={`app-shell ${edgeBounce ? `edge-bounce-${edgeBounce}` : ""}`}
+    >
+      <div className="floating-lines" aria-hidden="true" />
+      <div className="edge-blur edge-top" aria-hidden="true" />
+
+      <header className="app-header glow-card">
+        <div>
+          <p className="eyebrow">
+            <Shield size={12} aria-hidden="true" />
+            {t.unlocked}
+          </p>
+          <h1>{t.appName}</h1>
+        </div>
+        <div className="header-actions">
+          {!isAppInstalled ? (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={promptInstallApp}
+              disabled={!installPromptEvent}
+            >
+              <Download size={14} aria-hidden="true" />
+              Install app
+            </Button>
+          ) : null}
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setShowExtensionInstall(true)}
+          >
+            <ExternalLink size={14} aria-hidden="true" />
+            Extension
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setShowSyncCenter(true)}
+          >
+            <Cloud size={14} aria-hidden="true" />
+            Sync
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => lockVault()}>
+            {/* @ts-ignore */}
+            <Lock size={14} aria-hidden="true" />
+            {t.lockVault}
+          </Button>
+          {syncConflicts.length ? (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setShowConflictCenter(true)}
+            >
+              <TriangleAlert size={14} aria-hidden="true" />
+              Conflicts
+            </Button>
+          ) : null}
+          <div className="switch-group" aria-label="Theme switcher">
+            <button
+              type="button"
+              className={themeMode === "system" ? "is-active" : ""}
+              onClick={() => setThemeMode("system")}
+            >
+              <LaptopMinimal size={15} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className={themeMode === "light" ? "is-active" : ""}
+              onClick={() => setThemeMode("light")}
+            >
+              <SunMedium size={15} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className={themeMode === "dark" ? "is-active" : ""}
+              onClick={() => setThemeMode("dark")}
+            >
+              <MoonStar size={15} aria-hidden="true" />
+            </button>
+          </div>
+          <div className="switch-group" aria-label="Language switcher">
+            <span className="switch-label">
+              <Languages size={14} aria-hidden="true" />
+            </span>
+            <button
+              type="button"
+              className={language === "en" ? "is-active" : ""}
+              onClick={() => setLanguage("en")}
+            >
+              <span aria-hidden="true">🇺🇸</span>
+            </button>
+            <button
+              type="button"
+              className={language === "es" ? "is-active" : ""}
+              onClick={() => setLanguage("es")}
+            >
+              <span aria-hidden="true">🇪🇸</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <section className="breadcrumbs glow-card">
+        {currentPath.map((folder, index) => (
+          <React.Fragment key={folder.id}>
+            <button
+              type="button"
+              onClick={() => setSelectedFolderId(folder.id)}
+            >
+              {folder.name === "Root" ? t.root : folder.name}
+            </button>
+            {index < currentPath.length - 1 ? (
+              <ChevronRight size={14} aria-hidden="true" />
+            ) : null}
+          </React.Fragment>
+        ))}
+      </section>
+
+      <section className="explorer-layout">
+        <aside className="explorer-sidebar">
+          <FolderTree
+            folders={vault.folders as any}
+            selectedFolderId={selectedFolderId}
+            credentialCounts={credentialCounts}
+            favoriteFolders={favoriteFolders}
+            favoriteCredentials={favoriteCredentials}
+            onSelectFolder={setSelectedFolderId}
+            onCreateFolder={(parentId: string) =>
+              openFolderDialog("create", { parentId })
+            }
+            onContextMenu={
+              ((folderId: string, x: number, y: number) =>
+                setContextMenu({ type: "folder", folderId, x, y })) as () => {}
+            }
+            onDropCredential={moveCredential}
+            onSelectFavoriteCredential={jumpToFavoriteCredential}
+            onToggleFolderFavorite={toggleFolderFavorite}
+          />
+        </aside>
+
+        <section className="explorer-main" onContextMenu={openWorkspaceMenu}>
+          <CredentialPanel
+            title={
+              currentFolder?.name === "Root"
+                ? t.root
+                : (currentFolder?.name ?? t.root)
+            }
+            viewMode={viewMode}
+            setViewMode={setViewMode}
+            searchQuery={searchQuery}
+            setSearchQuery={setSearchQuery}
+            sortField={sortField}
+            sortOrder={sortOrder}
+            setSortField={setSortField}
+            setSortOrder={setSortOrder}
+            visibleFolders={visibleFolders}
+            visibleCredentials={visibleCredentials}
+            folders={vault.folders}
+            selectedFolderIds={selectedFolderCardIds}
+            favoritesCount={favoritesCount}
+            staleCount={staleCount}
+            duplicatePasswords={duplicatePasswords}
+            identityStats={identityStats}
+            currentPathLabel={currentPathLabel}
+            passwordStrength={passwordStrength}
+            highlightedCredentialId={highlightedCredentialId}
+            syncStatus={vault.sync?.syncStatus}
+            conflictCount={vault.sync?.conflictCount}
+            lastSnapshotAt={vault.sync?.lastSnapshotAt}
+            onShareRequest={() => setShowSharingModal(true)}
+            onImportRequest={() => setShowImportModal(true)}
+            onGeneratePassword={() => {
+              setPasswordGeneratorTarget("clipboard");
+              setShowPasswordGenerator(true);
+            }}
+            onGeneratePasswordForComposer={() => {
+              setPasswordGeneratorTarget("composer");
+              setShowPasswordGenerator(true);
+            }}
+            onAddCredential={addCredential}
+            onShowComposer={() =>
+              composerRef.current?.scrollIntoView({
+                behavior: "smooth",
+                block: "start",
+              })
+            }
+            onRotationWizardRequest={() => setShowRotationWizard(true)}
+            onSnapshotRequest={() => setShowVaultSnapshotModal(true)}
+            onHistoryRequest={openHistoryDialog}
+            onFolderContextMenu={(folderId, x, y) =>
+              setContextMenu({ type: "folder", folderId, x, y })
+            }
+            onCredentialContextMenu={(credentialId, x, y) =>
+              setContextMenu({ type: "credential", credentialId, x, y })
+            }
+            onCopyCredential={copyCredential}
+            onOpenFolder={setSelectedFolderId}
+            onToggleFolderSelection={toggleFolderCardSelection}
+            onToggleFolderFavorite={toggleFolderFavorite}
+            onToggleCredentialFavorite={toggleCredentialFavorite}
+            onFolderPropertiesRequest={(folderId) =>
+              openPropertiesDialog({ open: true, type: "folder", folderId })
+            }
+            onCredentialPropertiesRequest={(credentialId) =>
+              openPropertiesDialog({
+                open: true,
+                type: "credential",
+                credentialId,
+              })
+            }
+            selectedCredentialIds={selectedCredentialIds}
+            onToggleCredentialSelection={toggleCredentialSelection}
+            onBulkFavorite={bulkFavoriteSelected}
+            onBulkDelete={bulkDeleteSelected}
+            onBulkShare={bulkShareSelected}
+            onClearSelection={() => {
+              setSelectedCredentialIds([]);
+              setSelectedFolderCardIds([]);
+            }}
+            checkPasswordStrength={checkPasswordStrength}
+            composerPassword={composerPassword}
+            setComposerPassword={setComposerPassword}
+            composerCredentialKind={composerCredentialKind}
+            setComposerCredentialKind={setComposerCredentialKind}
+            composerConnectionConfig={composerConnectionConfig}
+            setComposerConnectionConfig={setComposerConnectionConfig}
+            composerAddressPlaceholder={composerKindMeta.addressPlaceholder}
+            credentialKindOptions={CREDENTIAL_KIND_OPTIONS.map(
+              ({ value, label, usageVariants }) => ({
+                value,
+                label,
+                usageVariants,
+              }),
+            )}
+          />
+          <div ref={composerRef} />
+        </section>
+      </section>
+
+      {contextMenu ? (
+        <div
+          className="context-menu glow-card"
+          style={{ top: contextMenu.y, left: contextMenu.x }}
+          onClick={(event) => event.stopPropagation()}
+        >
+          {contextActions.map((item) => (
+            <button
+              key={item.label}
+              type="button"
+              className={item.destructive ? "is-destructive" : ""}
+              onClick={() => {
+                item.action();
+                setContextMenu(null);
+              }}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
+
+      <Dialog
+        open={folderDialog.open}
+        onOpenChange={(open) =>
+          setFolderDialog((current) => ({ ...current, open }))
+        }
+      >
+        <DialogContent className="dialog-glass">
+          <DialogHeader>
+            <DialogTitle>
+              {folderDialog.mode === "create"
+                ? "Create folder"
+                : "Rename folder"}
+            </DialogTitle>
+            <DialogDescription>
+              {folderDialog.mode === "create"
+                ? "Add a new folder inside the current explorer location."
+                : "Update the selected folder name."}
+            </DialogDescription>
+          </DialogHeader>
+          <Input
+            value={folderDialog.value}
+            onChange={(event) =>
+              setFolderDialog((current) => ({
+                ...current,
+                value: event.target.value,
+              }))
+            }
+            placeholder="Folder name"
+            aria-label="Folder name"
+          />
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() =>
+                setFolderDialog({ open: false, mode: "create", value: "" })
+              }
+            >
+              Cancel
+            </Button>
+            <Button className="glass-button" onClick={submitFolderDialog}>
+              {folderDialog.mode === "create" ? "Create" : "Save"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={credentialRenameDialog.open}
+        onOpenChange={(open) =>
+          setCredentialRenameDialog((current) => ({ ...current, open }))
+        }
+      >
+        <DialogContent className="dialog-glass">
+          <DialogHeader>
+            <DialogTitle>Rename credential</DialogTitle>
+            <DialogDescription>
+              Update the display name used in the explorer without changing the
+              saved username or password.
+            </DialogDescription>
+          </DialogHeader>
+          <Input
+            value={credentialRenameDialog.value}
+            onChange={(event) =>
+              setCredentialRenameDialog((current) => ({
+                ...current,
+                value: event.target.value,
+              }))
+            }
+            placeholder="Credential name"
+            aria-label="Credential name"
+          />
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() =>
+                setCredentialRenameDialog({ open: false, value: "" })
+              }
+            >
+              Cancel
+            </Button>
+            <Button
+              className="glass-button"
+              onClick={submitCredentialRename}
+              disabled={!activeRenameCredential}
+            >
+              Save
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={propertiesDialog.open}
+        onOpenChange={(open) =>
+          setPropertiesDialog(open ? propertiesDialog : { open: false })
+        }
+      >
+        <DialogContent className="dialog-glass sm:max-w-[720px]">
+          <DialogHeader>
+            <DialogTitle>
+              {propertiesDialog.open && propertiesDialog.type === "folder"
+                ? "Folder properties"
+                : "Credential properties"}
+            </DialogTitle>
+            <DialogDescription>
+              Review metadata, adjust the displayed icon, and inspect explorer
+              details for the selected item.
+            </DialogDescription>
+          </DialogHeader>
+          {activePropertiesFolder ? (
+            <div className="history-dialog">
+              <div className="history-current glow-card">
+                <strong>{activePropertiesFolder.name}</strong>
+                <p className="muted-copy">
+                  {getFolderPath(activePropertiesFolder.id)
+                    .map((folder) => folder.name)
+                    .join(" / ")}
+                </p>
+              </div>
+              <label className="rotation-field">
+                <span>Icon</span>
+                <Input
+                  value={activePropertiesFolder.icon ?? ""}
+                  onChange={(event) => updatePropertiesIcon(event.target.value)}
+                  placeholder="📁"
+                  aria-label="Folder icon"
+                />
+              </label>
+              <div className="favorites-list">
+                {iconChoices.map((icon) => (
+                  <button
+                    key={icon}
+                    type="button"
+                    className="favorite-chip"
+                    onClick={() => updatePropertiesIcon(icon)}
+                  >
+                    {icon}
+                  </button>
+                ))}
+              </div>
+              <div className="history-preview glow-card">
+                <div className="history-preview-row">
+                  <span>Subfolders</span>
+                  <strong>{folderPropertyStats?.childFolderCount ?? 0}</strong>
+                </div>
+                <div className="history-preview-row">
+                  <span>Credentials</span>
+                  <strong>{folderPropertyStats?.credentialCount ?? 0}</strong>
+                </div>
+                <div className="history-preview-row">
+                  <span>Favorite</span>
+                  <strong>
+                    {activePropertiesFolder.favorite ? "Yes" : "No"}
+                  </strong>
+                </div>
+              </div>
+            </div>
+          ) : null}
+          {activePropertiesCredential ? (
+            <div className="history-dialog">
+              <div className="history-current glow-card">
+                <strong>{activePropertiesCredential.name}</strong>
+                <p className="muted-copy">
+                  {activePropertiesCredential.username}
+                </p>
+              </div>
+              <label className="rotation-field">
+                <span>Credential kind</span>
+                <select
+                  className="glass-select"
+                  value={activePropertiesCredential.kind ?? "generic"}
+                  onChange={(event) =>
+                    updateCredentialProperties({
+                      kind: event.target.value as CredentialKind,
+                      config: getDefaultCredentialConfig(
+                        event.target.value as CredentialKind,
+                      ),
+                    })
+                  }
+                  aria-label="Credential kind"
+                >
+                  {CREDENTIAL_KIND_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="rotation-field">
+                <span>Icon</span>
+                <Input
+                  value={activePropertiesCredential.icon ?? ""}
+                  onChange={(event) => updatePropertiesIcon(event.target.value)}
+                  placeholder="🔐"
+                  aria-label="Credential icon"
+                />
+              </label>
+              <div className="favorites-list">
+                {Array.from(
+                  new Set([
+                    suggestIconFromUrl(activePropertiesCredential.url),
+                    ...iconChoices,
+                  ]),
+                ).map((icon) => (
+                  <button
+                    key={icon}
+                    type="button"
+                    className="favorite-chip"
+                    onClick={() => updatePropertiesIcon(icon)}
+                  >
+                    {icon}
+                  </button>
+                ))}
+              </div>
+              <label className="rotation-field">
+                <span>Password</span>
+                <div className="input-action-row">
+                  <Input
+                    type={showPropertiesPassword ? "text" : "password"}
+                    value={activePropertiesCredential.password}
+                    onChange={(event) =>
+                      updateCredentialProperties({
+                        password: event.target.value,
+                      })
+                    }
+                    aria-label="Credential password"
+                    autoComplete="off"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() =>
+                      setShowPropertiesPassword((current) => !current)
+                    }
+                  >
+                    {showPropertiesPassword ? "Hide" : "Show"}
+                  </Button>
+                </div>
+              </label>
+              {activePropertiesCredential.kind !== "generic" ? (
+                <div className="composer-grid composer-grid-connection">
+                  <Input
+                    placeholder="Host"
+                    value={activePropertiesCredential.config?.host ?? ""}
+                    onChange={(event) =>
+                      updateCredentialConfig({ host: event.target.value })
+                    }
+                    aria-label="Connection host"
+                  />
+                  <Input
+                    placeholder="Port"
+                    value={activePropertiesCredential.config?.port ?? ""}
+                    onChange={(event) =>
+                      updateCredentialConfig({ port: event.target.value })
+                    }
+                    aria-label="Connection port"
+                  />
+                  {["postgres", "mysql", "mongodb"].includes(
+                    activePropertiesCredential.kind ?? "generic",
+                  ) ? (
+                    <Input
+                      placeholder="Database"
+                      value={activePropertiesCredential.config?.database ?? ""}
+                      onChange={(event) =>
+                        updateCredentialConfig({ database: event.target.value })
+                      }
+                      aria-label="Connection database"
+                    />
+                  ) : null}
+                  {["ssh", "ftp", "http-basic"].includes(
+                    activePropertiesCredential.kind ?? "generic",
+                  ) ? (
+                    <Input
+                      placeholder="Path or endpoint"
+                      value={activePropertiesCredential.config?.path ?? ""}
+                      onChange={(event) =>
+                        updateCredentialConfig({ path: event.target.value })
+                      }
+                      aria-label="Connection path"
+                    />
+                  ) : null}
+                  {activePropertiesCredential.kind === "ssh" ? (
+                    <Input
+                      placeholder="SSH key path"
+                      value={
+                        activePropertiesCredential.config?.sshKeyPath ?? ""
+                      }
+                      onChange={(event) =>
+                        updateCredentialConfig({
+                          sshKeyPath: event.target.value,
+                        })
+                      }
+                      aria-label="SSH key path"
+                    />
+                  ) : null}
+                  {activePropertiesCredential.kind === "http-basic" ? (
+                    <Input
+                      placeholder="Protocol"
+                      value={activePropertiesCredential.config?.protocol ?? ""}
+                      onChange={(event) =>
+                        updateCredentialConfig({ protocol: event.target.value })
+                      }
+                      aria-label="Connection protocol"
+                    />
+                  ) : null}
+                  {activePropertiesKindMeta.usageVariants?.length ? (
+                    <select
+                      className="glass-select"
+                      value={
+                        activePropertiesCredential.config?.usageVariant ??
+                        activePropertiesKindMeta.usageVariants[0]?.value ??
+                        ""
+                      }
+                      onChange={(event) =>
+                        updateCredentialConfig({
+                          usageVariant: event.target.value,
+                        })
+                      }
+                      aria-label="Usage example format"
+                    >
+                      {activePropertiesKindMeta.usageVariants.map((variant) => (
+                        <option key={variant.value} value={variant.value}>
+                          {variant.label}
+                        </option>
+                      ))}
+                    </select>
+                  ) : null}
+                </div>
+              ) : null}
+              <div className="history-preview glow-card">
+                <div className="history-preview-row">
+                  <span>Kind</span>
+                  <strong>{activePropertiesKindMeta.label}</strong>
+                </div>
+                <div className="history-preview-row">
+                  <span>Username</span>
+                  <strong>{activePropertiesCredential.username}</strong>
+                </div>
+                <div className="history-preview-row">
+                  <span>URL</span>
+                  <strong>{activePropertiesCredential.url ?? "Not set"}</strong>
+                </div>
+                <div className="history-preview-row">
+                  <span>Updated</span>
+                  <strong>
+                    {new Date(
+                      activePropertiesCredential.updatedAt,
+                    ).toLocaleString()}
+                  </strong>
+                </div>
+                <div className="history-preview-row">
+                  <span>History entries</span>
+                  <strong>
+                    {activePropertiesCredential.history?.length ?? 0}
+                  </strong>
+                </div>
+              </div>
+              {activeUsageExample ? (
+                <div className="history-preview glow-card">
+                  <div className="history-preview-row">
+                    <span>Usage example</span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={async () => {
+                        await navigator.clipboard.writeText(activeUsageExample);
+                        setCopyHint("Usage example copied.");
+                        window.setTimeout(() => setCopyHint(""), 1800);
+                      }}
+                    >
+                      Copy example
+                    </Button>
+                  </div>
+                  <code className="usage-example">{activeUsageExample}</code>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => setPropertiesDialog({ open: false })}
+            >
+              Close
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={showExtensionInstall}
+        onOpenChange={setShowExtensionInstall}
+      >
+        <DialogContent className="dialog-glass sm:max-w-[720px]">
+          <DialogHeader>
+            <DialogTitle>Extension install</DialogTitle>
+            <DialogDescription>
+              Install the Noir Guard autofill bridge from inside the app, then
+              load it as an unpacked extension in your browser.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="history-preview glow-card">
+            <div className="history-preview-row">
+              <span>Chrome / Edge</span>
+              <strong>
+                Open `chrome://extensions`, enable Developer mode, then Load
+                unpacked.
+              </strong>
+            </div>
+            <div className="history-preview-row">
+              <span>Firefox</span>
+              <strong>
+                Open `about:debugging`, choose This Firefox, then Load Temporary
+                Add-on.
+              </strong>
+            </div>
+            <div className="history-preview-row">
+              <span>Package</span>
+              <strong>
+                Download the prepared extension bundle below and extract it
+                before loading.
+              </strong>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => setShowExtensionInstall(false)}
+            >
+              Close
+            </Button>
+            <Button asChild className="glass-button">
+              <a href="/noir-guard-extension.zip" download>
+                <Download size={14} aria-hidden="true" />
+                Download extension
+              </a>
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={showSyncCenter} onOpenChange={setShowSyncCenter}>
+        <DialogContent className="dialog-glass sm:max-w-[720px]">
+          <DialogHeader>
+            <DialogTitle>Sync Center</DialogTitle>
+            <DialogDescription>
+              Choose how Noir Guard tracks sync activity and review the current
+              vault replication status.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="sync-grid">
+            <button
+              type="button"
+              className={`sync-option glow-card ${vault.sync?.syncProvider === "manual-snapshot" ? "is-selected" : ""}`}
+              onClick={() => updateSyncProvider("manual-snapshot")}
+            >
+              <strong>Manual snapshot</strong>
+              <p className="muted-copy">
+                Use encrypted export and import snapshots when you want explicit
+                offline backups.
+              </p>
+            </button>
+            <button
+              type="button"
+              className={`sync-option glow-card ${vault.sync?.syncProvider === "browser-storage" ? "is-selected" : ""}`}
+              onClick={() => updateSyncProvider("browser-storage")}
+            >
+              <strong>Browser storage mirror</strong>
+              <p className="muted-copy">
+                Keep using the encrypted local browser vault as the active
+                adapter and track sync metadata automatically.
+              </p>
+            </button>
+          </div>
+          <div className="sync-summary glow-card">
+            <div className="history-preview-row">
+              <span>Adapter</span>
+              <strong>{vault.sync?.syncProvider ?? "manual-snapshot"}</strong>
+            </div>
+            <div className="history-preview-row">
+              <span>Status</span>
+              <strong>{vault.sync?.syncStatus ?? "local-only"}</strong>
+            </div>
+            <div className="history-preview-row">
+              <span>Last sync</span>
+              <strong>
+                {vault.sync?.lastSyncAt
+                  ? new Date(vault.sync.lastSyncAt).toLocaleString()
+                  : "Not yet"}
+              </strong>
+            </div>
+            <div className="history-preview-row">
+              <span>Last snapshot</span>
+              <strong>
+                {vault.sync?.lastSnapshotAt
+                  ? new Date(vault.sync.lastSnapshotAt).toLocaleString()
+                  : "Not yet"}
+              </strong>
+            </div>
+            <div className="history-preview-row">
+              <span>Pending conflicts</span>
+              <strong>{syncConflicts.length}</strong>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setShowSyncCenter(false)}>
+              Close
+            </Button>
+            {syncConflicts.length ? (
+              <Button
+                className="glass-button"
+                onClick={() => {
+                  setShowSyncCenter(false);
+                  setShowConflictCenter(true);
+                }}
+              >
+                Review conflicts
+              </Button>
+            ) : null}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={showConflictCenter} onOpenChange={setShowConflictCenter}>
+        <DialogContent className="dialog-glass sm:max-w-[760px]">
+          <DialogHeader>
+            <DialogTitle>Conflict Resolution</DialogTitle>
+            <DialogDescription>
+              Review imported duplicates found during snapshot merges and decide
+              whether to keep the local copy, use the imported one, or keep
+              both.
+            </DialogDescription>
+          </DialogHeader>
+          {syncConflicts.length ? (
+            <div className="conflict-list">
+              {syncConflicts.map((conflict) => (
+                <div key={conflict.id} className="conflict-card glow-card">
+                  <div className="conflict-grid">
+                    <div>
+                      <p className="eyebrow">Local version</p>
+                      <strong>{conflict.existingName}</strong>
+                      <p className="muted-copy">
+                        {conflict.username} · {conflict.hostname || "No host"}
+                      </p>
+                      <p className="muted-copy">
+                        Updated{" "}
+                        {new Date(conflict.existingUpdatedAt).toLocaleString()}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="eyebrow">Imported version</p>
+                      <strong>{conflict.incomingName}</strong>
+                      <p className="muted-copy">
+                        {conflict.username} · {conflict.hostname || "No host"}
+                      </p>
+                      <p className="muted-copy">
+                        Updated{" "}
+                        {new Date(conflict.incomingUpdatedAt).toLocaleString()}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="bulk-actions-row">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() =>
+                        resolveSyncConflict(conflict.id, "keep-local")
+                      }
+                    >
+                      Keep local
+                    </Button>
+                    <Button
+                      size="sm"
+                      className="glass-button"
+                      onClick={() =>
+                        resolveSyncConflict(conflict.id, "use-imported")
+                      }
+                    >
+                      Use imported
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() =>
+                        resolveSyncConflict(conflict.id, "keep-both")
+                      }
+                    >
+                      Keep both
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="muted-copy">No unresolved conflicts remain.</p>
+          )}
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => setShowConflictCenter(false)}
+            >
+              Close
+            </Button>
+            {syncConflicts.length ? (
+              <Button variant="outline" onClick={clearResolvedConflictState}>
+                Clear resolved state
+              </Button>
+            ) : null}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={historyDialog.open}
+        onOpenChange={(open) =>
+          setHistoryDialog((current) => ({ ...current, open }))
+        }
+      >
+        <DialogContent className="dialog-glass sm:max-w-[720px]">
+          <DialogHeader>
+            <DialogTitle>Credential History</DialogTitle>
+            <DialogDescription>
+              Review previous credential versions and restore one when you need
+              to roll back safely.
+            </DialogDescription>
+          </DialogHeader>
+          {activeHistoryCredential ? (
+            <div className="history-dialog">
+              <label className="rotation-field">
+                <span>Credential</span>
+                <div className="history-current glow-card">
+                  <strong>{activeHistoryCredential.name}</strong>
+                  <p className="muted-copy">
+                    {activeHistoryCredential.username}
+                  </p>
+                </div>
+              </label>
+              <label className="rotation-field">
+                <span>Version</span>
+                <select
+                  className="glass-select"
+                  value={selectedHistoryVersion?.id ?? ""}
+                  onChange={(event) =>
+                    setHistoryDialog((current) => ({
+                      ...current,
+                      versionId: event.target.value,
+                    }))
+                  }
+                >
+                  {(activeHistoryCredential.history ?? []).map((entry) => (
+                    <option key={entry.id} value={entry.id}>
+                      {new Date(entry.timestamp).toLocaleString()} -{" "}
+                      {entry.action}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {selectedHistoryVersion ? (
+                <div className="history-preview glow-card">
+                  <div className="history-preview-row">
+                    <span>Name</span>
+                    <strong>{selectedHistoryVersion.name}</strong>
+                  </div>
+                  <div className="history-preview-row">
+                    <span>User</span>
+                    <strong>{selectedHistoryVersion.username}</strong>
+                  </div>
+                  <div className="history-preview-row">
+                    <span>URL</span>
+                    <strong>{selectedHistoryVersion.url ?? "Not set"}</strong>
+                  </div>
+                  <div className="history-preview-row">
+                    <span>Folder</span>
+                    <strong>
+                      {getFolderPath(selectedHistoryVersion.folderId)
+                        .map((folder) => folder.name)
+                        .join(" / ")}
+                    </strong>
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          ) : (
+            <p className="muted-copy">
+              This credential does not have any saved versions yet.
+            </p>
+          )}
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => setHistoryDialog({ open: false })}
+            >
+              Close
+            </Button>
+            <Button
+              className="glass-button"
+              onClick={restoreHistoryVersion}
+              disabled={!selectedHistoryVersion}
+            >
+              Restore version
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <PasswordGeneratorModal
+        visible={showPasswordGenerator}
+        options={generatorOptions}
+        generatedPassword={generatedPassword}
+        passwordStrength={passwordStrength}
+        setGeneratorOptions={setGeneratorOptions}
+        generateNewPassword={generateNewPassword}
+        useGeneratedPassword={useGeneratedPassword}
+        close={() => setShowPasswordGenerator(false)}
+        useActionLabel={
+          passwordGeneratorTarget === "composer"
+            ? "Use password input"
+            : "Copy & Use Password"
+        }
+        description={
+          passwordGeneratorTarget === "composer"
+            ? "Create a strong password and place it directly into the composer password field."
+            : "Create a strong password and copy it back into the vault."
+        }
+      />
+
+      <RotationWizardModal
+        visible={showRotationWizard}
+        credentials={rotationCandidates}
+        selectedCredentialId={activeRotationCredential?.id ?? ""}
+        plannedPassword={rotationPassword}
+        planSteps={rotationSteps}
+        onSelectCredential={setRotationCredentialId}
+        onPlannedPasswordChange={setRotationPassword}
+        onClose={() => setShowRotationWizard(false)}
+        onApply={applyRotationPlan}
+      />
+
+      <ShareModal
+        visible={showSharingModal}
+        credentials={
+          visibleCredentials.length ? visibleCredentials : credentialsInFolder
+        }
+        selectedIds={selectedCredentialsForSharing}
+        recipientPublicKey={recipientPublicKey}
+        publicKey={publicKeyString}
+        copyHint={copyHint}
+        onSelect={(id, selected) =>
+          setSelectedCredentialsForSharing((current) =>
+            selected ? [...current, id] : current.filter((item) => item !== id),
+          )
+        }
+        onRecipientChange={setRecipientPublicKey}
+        onClose={() => setShowSharingModal(false)}
+        onShare={shareCredentials}
+        onCopyPublicKey={async () => {
+          await navigator.clipboard.writeText(publicKeyString);
+          setCopyHint("Public key copied.");
+          window.setTimeout(() => setCopyHint(""), 2000);
+        }}
+      />
+
+      <ImportModal
+        visible={showImportModal}
+        importPayload={importPayload}
+        importFileName={importFileName}
+        importPassphrase={importPassphrase}
+        importFileFormat={importFileFormat}
+        onPayloadChange={(value) => {
+          setImportPayload(value);
+          if (value.trim()) {
+            setImportFileName("");
+            setImportFileData(null);
+            setImportPassphrase("");
+            setImportFileFormat("noir");
+          }
+        }}
+        onPassphraseChange={setImportPassphrase}
+        fileInputRef={importFileInputRef}
+        onPickFile={() => {
+          void openCredentialImportPicker();
+        }}
+        onFileImport={handleFileImport}
+        onClose={() => {
+          setShowImportModal(false);
+          setImportPayload("");
+          setImportFileName("");
+          setImportFileData(null);
+          setImportPassphrase("");
+          setImportFileFormat(null);
+        }}
+        onImport={importCredentials}
+      />
+
+      <VaultSnapshotModal
+        visible={showVaultSnapshotModal}
+        payload={vaultSnapshotPayload}
+        importMode={vaultSnapshotMode}
+        includeKeyParams={vaultSnapshotIncludeKeyParams}
+        currentVaultAlgorithmLabel={vaultSession?.algorithm ?? "rsa-oaep"}
+        currentVaultKeySize={vaultSession?.keySize ?? 3072}
+        importAlgorithm={vaultSnapshotImportAlgorithm}
+        importKeySize={vaultSnapshotImportKeySize}
+        importAlgorithmOptions={CREATION_ALGORITHM_OPTIONS.map(
+          ({ value, label, disabled }) => ({ value, label, disabled }),
+        )}
+        importKeySizeOptions={availableSnapshotImportKeySizes}
+        onPayloadChange={setVaultSnapshotPayload}
+        onModeChange={setVaultSnapshotMode}
+        onIncludeKeyParamsChange={setVaultSnapshotIncludeKeyParams}
+        onImportAlgorithmChange={(value) =>
+          setVaultSnapshotImportAlgorithm(
+            value as SupportedAsymmetricVaultAlgorithm | "dsa",
+          )
+        }
+        onImportKeySizeChange={setVaultSnapshotImportKeySize}
+        fileInputRef={vaultSnapshotFileInputRef}
+        onPickFile={() => {
+          void openVaultSnapshotPicker();
+        }}
+        onFileImport={handleVaultSnapshotFileImport}
+        onClose={() => setShowVaultSnapshotModal(false)}
+        onExport={exportVaultSnapshot}
+        onImport={importVaultSnapshot}
+      />
+      <div className="edge-blur edge-bottom" aria-hidden="true" />
+
+      {copyHint ? <div className="floating-toast">{copyHint}</div> : null}
+      {error ? <div className="floating-toast error-toast">{error}</div> : null}
+    </main>
+  );
+}
